@@ -12,3 +12,7 @@
 ## 실행
 `python -m http.server 8080 --directory public` 또는 Vercel 정적 프로젝트로 배포.
 GPS/카메라에는 HTTPS 혹은 localhost가 필요합니다.
+
+## 배포
+- 운영 사이트: [JADE WORLD](https://jade-world.vercel.app)
+- Vercel 프로젝트는 이 GitHub 저장소와 연결됩니다. `main` 브랜치에 변경 사항을 커밋하면 자동 배포가 시작되며, Vercel Deployments에서 상태를 확인할 수 있습니다.

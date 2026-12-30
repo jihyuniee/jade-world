@@ -1,3 +1,4 @@
+(function(){
 'use strict';
 const host=document.querySelector('#dashboard'),isAdmin=host.dataset.view==='admin',L=JadeLive,G=Game,$=s=>document.querySelector(s);
 let mode='field',showArchived=false,filter='',page=0,teams=[],records=[],lastBoard='',lastGallery='',busy=false,active=false,more=false,toastTimeout,refreshTimer,photosCache=new Map(),observer,requestGeneration=0,selection='',galleryLoading=false;
@@ -43,3 +44,5 @@ async function openPhoto(p){const d=$('#photo-modal'),c=$('#photo-modal-content'
 function exportCsv(){const rows=[['순위','조 이름','모드','점수','레벨','완료 미션','이동 거리(m)','사진 수','마지막 연결','보관 여부'],...teams.map(t=>[t.rank??'',t.name,t.mode==='field'?'현장':'연습',t.score,t.level,t.completed,t.distance,t.photoCount,t.updatedAt,t.archived?'예':'아니오'])];const csv=rows.map(row=>row.map(v=>'"'+String(v??'').replace(/^[=+@\-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='jade-world-'+mode+'-ranking.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)}
 window.addEventListener('online',()=>refresh(true));document.addEventListener('visibilitychange',()=>{if(!document.hidden&&active)refresh()});
 (async()=>{const key=isAdmin?L.adminCode():L.eventCode();if(!key){login();return}try{const r=await call('status');if(isAdmin&&!r.admin)throw Error('권한을 확인해 주세요.');start()}catch(e){login(niceError(e))}})();
+
+})();

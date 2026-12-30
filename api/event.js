@@ -1,0 +1,116 @@
+'use strict';
+const {Pool}=require('pg');
+const {createHash,timingSafeEqual,randomInt}=require('node:crypto');
+const pool=new Pool({connectionString:process.env.JADE_DATABASE_URL,max:3,idleTimeoutMillis:12000,connectionTimeoutMillis:8000});
+pool.on('error',()=>{});
+const themes=[
+ ['롤러코스터가 급강하한다!','의자에 앉은 듯 모두 양손으로 안전바를 잡고 놀란 표정을 지어 보세요.','Photorealistic amusement park roller coaster, descending dramatically; naturally adapt the original people into seats, keeping exact faces and expressions.'],
+ ['우리가 월드스타가 되었다!','한 분은 스타, 나머지는 팬 또는 경호원처럼 포즈를 취해 보세요.','Photorealistic red carpet premiere, paparazzi, cheering fans and elegant golden lighting.'],
+ ['정원에서 공룡을 만났다!','멀리 있는 공룡을 발견한 것처럼 한 방향을 바라보고 놀라 보세요.','Photorealistic lush prehistoric jungle with a friendly dramatic giant dinosaur far behind the group; no injury or violence.'],
+ ['달 착륙에 성공했다!','함께 달에 도착한 것처럼 기뻐하고 멋진 포즈를 취해 보세요.','Photorealistic lunar landing with Earth visible, cinematic, spacesuits adapted to original people without obscuring faces.'],
+ ['조선시대로 시간 여행을 했다!','왕, 신하, 여행자가 된 것처럼 정중하게 인사하거나 뽐내 보세요.','Photorealistic traditional Korean palace courtyard, historical period costumes, respectful and playful.'],
+ ['비밀 요원으로 발탁되었다!','조원끼리 등을 맞대고 영화 포스터처럼 멋진 표정을 지어 보세요.','Photorealistic cinematic secret agent movie scene, stylish dramatic lighting, no weapons or violence.'],
+ ['눈 덮인 산 정상에 올랐다!','만세를 하며 정상에 오른 등산객처럼 신나게 웃어 보세요.','Photorealistic snowy mountain summit under a clear blue sky, warm outdoor outfits and jubilant mood.'],
+ ['영화제에서 상을 받았다!','상 받은 기쁨을 표현하고 서로 축하해 주세요.','Photorealistic gala awards stage, spotlights and confetti, joyful celebration.']
+];
+const phaseNames=['lobby','drawn','play','reveal','vote','results'];
+const missions=['walk','talk','photo'];
+const sha=s=>createHash('sha256').update(String(s)).digest('hex');
+const eq=(a,b)=>typeof a==='string'&&a.length>0&&typeof b==='string'&&b.length>0&&timingSafeEqual(Buffer.from(sha(a)),Buffer.from(sha(b)));
+const error=(status,message)=>Object.assign(Error(message),{status});
+const uid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
+const token=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const name=s=>typeof s==='string'?s.normalize('NFKC').trim().replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').slice(0,30):'';
+const mode=s=>s==='demo'?'demo':'field';
+const apiReady=()=>!!process.env.JADE_IMAGE_API_KEY;
+function jpeg(v,max=2500000){if(typeof v!=='string'||v.length>max||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v))throw error(400,'JPG 사진을 다시 선택해 주세요.');const b=Buffer.from(v.slice(23),'base64');if(b.length<4||b[0]!==255||b[1]!==216||b[b.length-2]!==255||b[b.length-1]!==217)throw error(400,'JPG 사진 형식이 올바르지 않습니다.');return v}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+async function tx(fn){const c=await pool.connect();try{await c.query('BEGIN');const out=await fn(c);await c.query('COMMIT');return out}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}
+async function state(c,m,lock=false){return (await c.query('SELECT * FROM jw_event WHERE mode=$1'+(lock?' FOR UPDATE':''),[m])).rows[0]}
+async function person(c,b,m,required=true){if(!uid(b.id)||!token(b.token)){if(!required)return null;throw error(401,'먼저 참가 등록해 주세요.')}const p=(await c.query('SELECT id,name,number,voted_for,token_hash FROM jw_person WHERE id=$1 AND mode=$2',[b.id,m])).rows[0];if(!p||!eq(sha(b.token),p.token_hash)){if(!required)return null;throw error(401,'참가 정보가 일치하지 않습니다.')}return p}
+async function group(c,m,n){const g=(await c.query('SELECT * FROM jw_group WHERE mode=$1 AND number=$2',[m,n])).rows[0];if(!g)throw error(404,'조가 없습니다.');return g}
+function published(s){return ['reveal','vote','results'].includes(s.phase)}
+function requirePhase(s,...allowed){if(!allowed.includes(s.phase))throw error(409,'현재 진행 단계에서는 할 수 없습니다.')}
+function groupNum(v){const n=Number(v);if(!Number.isInteger(n)||n<1||n>100)throw error(400,'조 번호를 확인해 주세요.');return n}
+async function snapshot(c,b,m,admin){
+ const s=await state(c,m);const p=await person(c,b,m,false);
+ const ps=(await c.query('SELECT name,number FROM jw_person WHERE mode=$1 ORDER BY name',[m])).rows;
+ const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
+ const reveal=published(s); const results=s.phase==='results';
+ let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?ps.filter(x=>x.number===g.number).map(x=>x.name):undefined,count:ps.filter(x=>x.number===g.number).length,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
+ teams.sort((a,b)=>b.score-a.score||((admin||results)?b.votes-a.votes:0)||a.number-b.number);
+ let rank=0;teams.forEach((t,i)=>{if(i===0||t.score!==teams[i-1].score||((admin||results)&&t.votes!==teams[i-1].votes))rank=i+1;t.rank=rank});
+ return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:ps.length,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,roster:admin?ps:undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
+}
+async function generate(g){
+ const form=new FormData(); form.set('model',process.env.JADE_IMAGE_MODEL||'gpt-image-2.6-flare');form.set('image',new Blob([Buffer.from(g.photo.slice(23),'base64')],{type:'image/jpeg'}),'team.jpg');
+ form.set('prompt','Edit the uploaded consensual adult group photograph into an amusing, realistic team adventure poster. Preserve the number, faces, approximate age, arrangement and expressions of all visible people; do not add or remove group members, do not sexualize, demean, or alter anyone’s identity. Keep every face visible. '+themes[g.theme%themes.length][2]+' No text, no captions, no logos.');form.set('quality','medium');form.set('output_format','jpeg');form.set('output_compression','65');form.set('n','1');
+ const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{Authorization:'Bearer '+process.env.JADE_IMAGE_API_KEY},body:form,signal:AbortSignal.timeout(240000)});
+ if(!r.ok)throw Error('provider '+r.status);const data=await r.json();return jpeg('data:image/jpeg;base64,'+data.data?.[0]?.b64_json,3500000);
+}
+module.exports=async(req,res)=>{
+ res.setHeader('Cache-Control','no-store');res.setHeader('X-Robots-Tag','noindex,nofollow');res.setHeader('X-Content-Type-Options','nosniff');
+ if(req.method!=='POST')return res.status(405).json({error:'POST만 지원합니다.'});
+ try{
+ if(!process.env.JADE_DATABASE_URL||!process.env.JADE_ADMIN_KEY||!process.env.JADE_EVENT_CODE)throw error(503,'운영 설정을 확인하고 있습니다.');
+ let b=req.body;if(typeof b==='string')b=JSON.parse(b);if(!b||typeof b!=='object'||Array.isArray(b))throw error(400,'요청을 확인해 주세요.');
+ const admin=eq(req.headers['x-jade-admin'],process.env.JADE_ADMIN_KEY),event=eq(String(req.headers['x-jade-event']||'').trim().toUpperCase(),process.env.JADE_EVENT_CODE);
+ if(!admin&&!event)throw error(401,'행사 코드 또는 관리자 비밀번호를 확인해 주세요.');
+ const m=mode(b.mode),a=b.action;
+ if(a==='status')return res.json(await snapshot(pool,b,m,admin));
+ if(a==='join'){
+  if(!event)throw error(403,'행사 코드가 필요합니다.');
+  const nm=name(b.name);if(!nm||!uid(b.id)||!token(b.token))throw error(400,'이름을 확인해 주세요.');
+  await tx(async c=>{const s=await state(c,m,true);const p=await person(c,b,m,false);if(p)return;requirePhase(s,'lobby');
+   const count=Number((await c.query('SELECT count(*) FROM jw_person WHERE mode=$1',[m])).rows[0].count);if(count>=120)throw error(409,'참여 인원이 가득 찼습니다.');
+   try{await c.query('INSERT INTO jw_person(id,mode,name,token_hash) VALUES($1,$2,$3,$4)',[b.id,m,nm,sha(b.token)])}catch(e){if(e.code==='23505')throw error(409,'같은 이름이 있습니다. 이름 뒤에 교과나 이니셜을 추가해 주세요.');throw e}
+  });return res.json({ok:true});
+ }
+ if(a==='mission'){
+  if(!event)throw error(403,'행사 코드가 필요합니다.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'play');const p=await person(c,b,m);if(!p.number||!missions.includes(b.mission))throw error(400,'미션을 확인해 주세요.');
+  if(b.mission==='photo'){
+   const g=await group(c,m,p.number);if(g.done.includes('photo'))throw error(409,'이미 사진 미션을 완료했습니다.');
+   if(b.skip===true){await c.query("UPDATE jw_group SET done=array_append(done,'photo') WHERE mode=$1 AND number=$2",[m,p.number]);return;}
+   if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
+   const data=jpeg(b.jpeg,1200000);
+   await c.query("UPDATE jw_group SET done=array_append(done,'photo'),photo=$3,shared=$4,ai_consent=$5,generation='none',approved=false WHERE mode=$1 AND number=$2",[m,p.number,data,b.shared===true,b.aiConsent===true]);
+  }else{await c.query('UPDATE jw_group SET done=array_append(done,$3::text) WHERE mode=$1 AND number=$2 AND NOT ($3::text=ANY(done))',[m,p.number,b.mission]);}
+ });return res.json({ok:true});
+ }
+ if(a==='vote'){
+ if(!event)throw error(403,'행사 코드가 필요합니다.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'vote');const p=await person(c,b,m);if(!p.number)throw error(403,'조 배정 후 투표할 수 있습니다.');const n=groupNum(b.number);if(p.number===n)throw error(400,'우리 조 외의 사진에 투표해 주세요.');const g=await group(c,m,n);if(!g.shared||!g.approved||!g.result)throw error(400,'공개된 사진에만 투표할 수 있습니다.');if(p.voted_for!==null)throw error(409,'이미 한 표를 행사했습니다.');await c.query('UPDATE jw_person SET voted_for=$2 WHERE id=$1',[p.id,n]);});return res.json({ok:true});
+ }
+ if(a==='image'){const s=await state(pool,m);const g=await group(pool,m,groupNum(b.number));if(!admin&&(!published(s)||!g.shared||!g.approved))throw error(404,'아직 공개되지 않은 사진입니다.');const data=admin&&b.original===true?g.photo:g.result;if(!data)throw error(404,'사진이 없습니다.');return res.json({ok:true,jpeg:data});}
+ if(a==='withdraw'){await tx(async c=>{const p=await person(c,b,m);if(!p.number)throw error(400,'조 배정이 필요합니다.');await c.query('UPDATE jw_group SET shared=false,approved=false WHERE mode=$1 AND number=$2',[m,p.number]);});return res.json({ok:true});}
+ if(!admin)throw error(403,'MC 또는 운영자 권한이 필요합니다.');
+ if(a==='draw'){
+ await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'lobby');const participants=(await c.query('SELECT id FROM jw_person WHERE mode=$1',[m])).rows;if(participants.length<2)throw error(400,'두 명 이상 등록해야 추첨할 수 있습니다.');
+ const target=Math.min(6,Math.max(4,Number(b.size)||5));let number=Math.max(1,Math.round(participants.length/target));if(participants.length>=2&&number===1&&participants.length>6)number=2;
+ shuffle(participants);const order=shuffle(themes.map((_,i)=>i));for(let i=0;i<number;i++)await c.query('INSERT INTO jw_group(mode,number,theme) VALUES($1,$2,$3)',[m,i+1,order[i%order.length]]);
+ for(let i=0;i<participants.length;i++)await c.query('UPDATE jw_person SET number=$2 WHERE id=$1',[participants[i].id,(i%number)+1]);await c.query("UPDATE jw_event SET phase='drawn',updated_at=now() WHERE mode=$1",[m]);});return res.json({ok:true});
+ }
+ if(a==='phase'){
+ await tx(async c=>{const s=await state(c,m,true);const next=b.phase;if(!phaseNames.includes(next)||phaseNames.indexOf(next)!==phaseNames.indexOf(s.phase)+1||next==='drawn')throw error(409,'진행 순서를 확인해 주세요.');
+ if(next==='reveal'){const pending=(await c.query("SELECT count(*)::int AS n FROM jw_group WHERE mode=$1 AND generation='running'",[m])).rows[0].n;if(pending)throw error(409,'사진 생성이 아직 진행 중입니다. 완료 후 공개해 주세요.')}
+ const min=Math.min(120,Math.max(5,Number(b.minutes)||45));await c.query("UPDATE jw_event SET phase=$2,deadline=CASE WHEN $2='play' THEN now()+($3::int*interval '1 minute') ELSE NULL END,updated_at=now() WHERE mode=$1",[m,next,min]);});return res.json({ok:true});
+ }
+ if(a==='announce'){const msg=typeof b.message==='string'?b.message.trim().slice(0,180):'';await pool.query('UPDATE jw_event SET announcement=$2,updated_at=now() WHERE mode=$1',[m,msg]);return res.json({ok:true});}
+ if(a==='hide-public'){const n=groupNum(b.number);await pool.query('UPDATE jw_group SET shared=false,approved=false WHERE mode=$1 AND number=$2',[m,n]);return res.json({ok:true});}
+ if(a==='prepare'){
+ const number=groupNum(b.number);const choice=b.choice;await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'drawn','play');const g=await group(c,m,number);if(g.generation==='running')throw error(409,'사진 생성 중입니다.');if(!g.photo)throw error(400,'원본 사진이 없습니다.');
+ if(!g.shared)throw error(400,'전체 공개 동의가 없는 사진입니다.');
+ if(choice==='approve'){if(!g.result)throw error(400,'결과 사진이 없습니다.');await c.query("UPDATE jw_group SET approved=true WHERE mode=$1 AND number=$2",[m,number]);}
+ else if(choice==='hide')await c.query("UPDATE jw_group SET approved=false WHERE mode=$1 AND number=$2",[m,number]);
+ else if(choice==='original')await c.query("UPDATE jw_group SET result=photo,result_kind='original',generation='ready',approved=false WHERE mode=$1 AND number=$2",[m,number]);
+ else if(choice==='manual'){const data=jpeg(b.jpeg,1200000);if(!g.ai_consent)throw error(400,'AI 사진 처리 동의가 없습니다.');await c.query("UPDATE jw_group SET result=$3,result_kind='manual',generation='ready',approved=false WHERE mode=$1 AND number=$2",[m,number,data]);}
+ else throw error(400,'사진 작업을 확인해 주세요.');});return res.json({ok:true});
+ }
+ if(a==='generate'){
+ const n=groupNum(b.number);if(m==='demo')throw error(400,'연습 모드에서는 실제 유료 API를 호출하지 않습니다. 원본 또는 수동 사진으로 연습하세요.');if(!apiReady())throw error(503,'OpenAI API 키를 먼저 설정해 주세요.');
+ const g=await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'play');const g=await group(c,m,n);if(!g.photo||!g.ai_consent||!g.shared)throw error(400,'사진 및 AI 처리·공개 동의가 필요합니다.');if(g.generation==='running'||g.attempts>=2||g.approved)throw error(409,'이미 처리 중이거나 생성 한도에 도달했습니다.');await c.query("UPDATE jw_group SET generation='running',attempts=attempts+1,started_at=now(),approved=false WHERE mode=$1 AND number=$2",[m,n]);return g});
+ try{const data=await generate(g);await pool.query("UPDATE jw_group SET result=$3,result_kind='ai',generation='ready' WHERE mode=$1 AND number=$2 AND generation='running'",[m,n,data]);return res.json({ok:true});}catch(e){console.error('image edit failed',e.name,e.message?.slice(0,50));await pool.query("UPDATE jw_group SET generation='failed' WHERE mode=$1 AND number=$2 AND generation='running'",[m,n]);throw error(502,'이미지 생성에 실패했습니다. API 키·잔액·모델 권한을 확인하거나 원본 사진을 사용하세요.');}
+ }
+ if(a==='recover'){const n=groupNum(b.number);await pool.query("UPDATE jw_group SET generation='failed' WHERE mode=$1 AND number=$2 AND generation='running' AND started_at<now()-interval '5 minutes'",[m,n]);return res.json({ok:true});}
+ throw error(404,'지원하지 않는 요청입니다.');
+ }catch(e){if(!e.status)console.error('event API',e.code||e.name);return res.status(e.status||500).json({error:e.status?e.message:'서버 연결을 확인해 주세요. 잠시 후 다시 시도해 주세요.'})}
+};

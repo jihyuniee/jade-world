@@ -36,11 +36,12 @@ function groupNum(v){const n=Number(v);if(!Number.isInteger(n)||n<1||n>100)throw
 async function snapshot(c,b,m,admin){
  const s=await state(c,m);const p=await person(c,b,m,false);
  const ps=(await c.query('SELECT id,name,number FROM jw_person WHERE mode=$1 ORDER BY name',[m])).rows;
+ const expected=m==='field'?(await c.query('SELECT name FROM jw_expected_roster WHERE mode=$1 ORDER BY sort_order,name',[m])).rows.map(r=>r.name):[];
  const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.team_share,g.download_allowed,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
  const reveal=published(s); const results=s.phase==='results';
  let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?ps.filter(x=>x.number===g.number).map(x=>x.name):undefined,count:ps.filter(x=>x.number===g.number).length,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
  teams=rank(teams,admin||results,s.tiebreak?.rounds||[]);
- return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:ps.length,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
+ return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:ps.length,expectedCount:expected.length,availableNames:(s.phase==='lobby'&&!p&&!admin&&expected.length)?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,missingNames:admin&&s.phase==='lobby'?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
 }
 async function tieTeams(c,m){
  return (await c.query(`SELECT g.number,cardinality(g.done)*100 AS score,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1`,[m])).rows;
@@ -89,8 +90,9 @@ module.exports=async(req,res)=>{
   if(!event)throw error(403,'행사 코드가 필요합니다.');
   const nm=name(b.name);if(!nm||!uid(b.id)||!token(b.token))throw error(400,'이름을 확인해 주세요.');
   await tx(async c=>{const s=await state(c,m,true);const p=await person(c,b,m,false);if(p)return;requirePhase(s,'lobby');
+   if(m==='field'){const roster=(await c.query('SELECT name FROM jw_expected_roster WHERE mode=$1',[m])).rows;if(roster.length&&!roster.some(r=>r.name===nm))throw error(400,'참여 명단에 없는 이름입니다. MC에게 문의해 주세요.');}
    const count=Number((await c.query('SELECT count(*) FROM jw_person WHERE mode=$1',[m])).rows[0].count);if(count>=120)throw error(409,'참여 인원이 가득 찼습니다.');
-   try{await c.query('INSERT INTO jw_person(id,mode,name,token_hash) VALUES($1,$2,$3,$4)',[b.id,m,nm,sha(b.token)])}catch(e){if(e.code==='23505')throw error(409,'같은 이름이 있습니다. 이름 뒤에 교과나 이니셜을 추가해 주세요.');throw e}
+   try{await c.query('INSERT INTO jw_person(id,mode,name,token_hash) VALUES($1,$2,$3,$4)',[b.id,m,nm,sha(b.token)])}catch(e){if(e.code==='23505')throw error(409,'이미 등록된 이름입니다. 본인 기기로 접속하거나 MC에게 문의해 주세요.');throw e}
   });return res.json({ok:true});
  }
  if(a==='mission'){
@@ -116,6 +118,7 @@ module.exports=async(req,res)=>{
  }
  if(a==='withdraw'){await tx(async c=>{const p=await person(c,b,m);if(!p.number)throw error(400,'조 배정이 필요합니다.');await c.query('UPDATE jw_group SET shared=false,approved=false,download_allowed=false WHERE mode=$1 AND number=$2',[m,p.number]);});return res.json({ok:true});}
  if(!admin)throw error(403,'MC 또는 운영자 권한이 필요합니다.');
+ if(a==='roster-add'){if(m!=='field')throw error(400,'현장 명단만 변경할 수 있습니다.');const nm=name(b.name);if(!nm)throw error(400,'이름을 확인해 주세요.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'lobby');await c.query('INSERT INTO jw_expected_roster(mode,name,sort_order) SELECT $1,$2,COALESCE(MAX(sort_order),0)+1 FROM jw_expected_roster WHERE mode=$1 ON CONFLICT(mode,name) DO NOTHING',[m,nm]);});return res.json({ok:true});}
  if(a==='tie-start'){
  await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'results');const t=s.tiebreak;
  if(!t||!['waiting','between'].includes(t.status))throw error(409,'결승을 시작할 수 없습니다.');
@@ -157,5 +160,6 @@ module.exports=async(req,res)=>{
  throw error(404,'지원하지 않는 요청입니다.');
  }catch(e){if(!e.status)console.error('event API',e.code||e.name);return res.status(e.status||500).json({error:e.status?e.message:'서버 연결을 확인해 주세요. 잠시 후 다시 시도해 주세요.'})}
 };
+
 
 

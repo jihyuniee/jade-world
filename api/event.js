@@ -36,9 +36,9 @@ function groupNum(v){const n=Number(v);if(!Number.isInteger(n)||n<1||n>100)throw
 async function snapshot(c,b,m,admin){
  const s=await state(c,m);const p=await person(c,b,m,false);
  const ps=(await c.query('SELECT id,name,number FROM jw_person WHERE mode=$1 ORDER BY name',[m])).rows;
- const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
+ const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.team_share,g.download_allowed,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
  const reveal=published(s); const results=s.phase==='results';
- let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?ps.filter(x=>x.number===g.number).map(x=>x.name):undefined,count:ps.filter(x=>x.number===g.number).length,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
+ let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?ps.filter(x=>x.number===g.number).map(x=>x.name):undefined,count:ps.filter(x=>x.number===g.number).length,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
  teams=rank(teams,admin||results,s.tiebreak?.rounds||[]);
  return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:ps.length,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
 }
@@ -100,15 +100,21 @@ module.exports=async(req,res)=>{
    if(b.skip===true){await c.query("UPDATE jw_group SET done=array_append(done,'photo') WHERE mode=$1 AND number=$2",[m,p.number]);return;}
    if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
    const data=jpeg(b.jpeg,1200000);
-   await c.query("UPDATE jw_group SET done=array_append(done,'photo'),photo=$3,shared=$4,ai_consent=$5,generation='none',approved=false WHERE mode=$1 AND number=$2",[m,p.number,data,b.shared===true,b.aiConsent===true]);
+   await c.query("UPDATE jw_group SET done=array_append(done,'photo'),photo=$3,shared=$4,ai_consent=$5,team_share=$6,download_allowed=$7,generation='none',approved=false WHERE mode=$1 AND number=$2",[m,p.number,data,b.shared===true,b.aiConsent===true,b.teamShare===true,b.shared===true&&b.download===true]);
   }else{await c.query('UPDATE jw_group SET done=array_append(done,$3::text) WHERE mode=$1 AND number=$2 AND NOT ($3::text=ANY(done))',[m,p.number,b.mission]);}
  });return res.json({ok:true});
  }
  if(a==='vote'){
  if(!event)throw error(403,'행사 코드가 필요합니다.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'vote');const p=await person(c,b,m);if(!p.number)throw error(403,'조 배정 후 투표할 수 있습니다.');const n=groupNum(b.number);if(p.number===n)throw error(400,'우리 조 외의 사진에 투표해 주세요.');const g=await group(c,m,n);if(!g.shared||!g.approved||!g.result)throw error(400,'공개된 사진에만 투표할 수 있습니다.');if(p.voted_for!==null)throw error(409,'이미 한 표를 행사했습니다.');await c.query('UPDATE jw_person SET voted_for=$2 WHERE id=$1',[p.id,n]);});return res.json({ok:true});
  }
- if(a==='image'){const s=await state(pool,m);const g=await group(pool,m,groupNum(b.number));if(!admin&&(!published(s)||!g.shared||!g.approved))throw error(404,'아직 공개되지 않은 사진입니다.');const data=admin&&b.original===true?g.photo:g.result;if(!data)throw error(404,'사진이 없습니다.');return res.json({ok:true,jpeg:data});}
- if(a==='withdraw'){await tx(async c=>{const p=await person(c,b,m);if(!p.number)throw error(400,'조 배정이 필요합니다.');await c.query('UPDATE jw_group SET shared=false,approved=false WHERE mode=$1 AND number=$2',[m,p.number]);});return res.json({ok:true});}
+ if(a==='image'){
+  const s=await state(pool,m),g=await group(pool,m,groupNum(b.number)),original=b.original===true;
+  if(original&&!admin){const p=await person(pool,b,m,false);if(!p||p.number!==g.number||!g.team_share)throw error(404,'우리 조에서 열람에 동의한 제출 사진만 볼 수 있습니다.');}
+  if(!original&&!admin&&(!published(s)||!g.shared||!g.approved))throw error(404,'아직 공개되지 않은 사진입니다.');
+  const data=original?g.photo:g.result;if(!data)throw error(404,'사진이 없습니다.');
+  return res.json({ok:true,jpeg:data,canSave:admin||(original?g.team_share:g.download_allowed)});
+ }
+ if(a==='withdraw'){await tx(async c=>{const p=await person(c,b,m);if(!p.number)throw error(400,'조 배정이 필요합니다.');await c.query('UPDATE jw_group SET shared=false,approved=false,download_allowed=false WHERE mode=$1 AND number=$2',[m,p.number]);});return res.json({ok:true});}
  if(!admin)throw error(403,'MC 또는 운영자 권한이 필요합니다.');
  if(a==='tie-start'){
  await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'results');const t=s.tiebreak;
@@ -132,7 +138,7 @@ module.exports=async(req,res)=>{
  const min=Math.min(120,Math.max(5,Number(b.minutes)||20));await c.query("UPDATE jw_event SET phase=$2,deadline=CASE WHEN $2='play' THEN now()+($3::int*interval '1 minute') ELSE NULL END,updated_at=now() WHERE mode=$1",[m,next,min]);});return res.json({ok:true});
  }
  if(a==='announce'){const msg=typeof b.message==='string'?b.message.trim().slice(0,180):'';await pool.query('UPDATE jw_event SET announcement=$2,updated_at=now() WHERE mode=$1',[m,msg]);return res.json({ok:true});}
- if(a==='hide-public'){const n=groupNum(b.number);await pool.query('UPDATE jw_group SET shared=false,approved=false WHERE mode=$1 AND number=$2',[m,n]);return res.json({ok:true});}
+ if(a==='hide-public'){const n=groupNum(b.number);await pool.query('UPDATE jw_group SET shared=false,approved=false,download_allowed=false WHERE mode=$1 AND number=$2',[m,n]);return res.json({ok:true});}
  if(a==='prepare'){
  const number=groupNum(b.number);const choice=b.choice;await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'drawn','play');const g=await group(c,m,number);if(g.generation==='running')throw error(409,'사진 생성 중입니다.');if(!g.photo)throw error(400,'원본 사진이 없습니다.');
  if(!g.shared)throw error(400,'전체 공개 동의가 없는 사진입니다.');
@@ -151,4 +157,5 @@ module.exports=async(req,res)=>{
  throw error(404,'지원하지 않는 요청입니다.');
  }catch(e){if(!e.status)console.error('event API',e.code||e.name);return res.status(e.status||500).json({error:e.status?e.message:'서버 연결을 확인해 주세요. 잠시 후 다시 시도해 주세요.'})}
 };
+
 

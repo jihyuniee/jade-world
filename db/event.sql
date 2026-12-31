@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS jw_group (
  theme integer NOT NULL CHECK(theme>=0), done text[] NOT NULL DEFAULT '{}',
  photo text, result text, result_kind text CHECK(result_kind IN ('ai','manual','original','sample')),
  ai_consent boolean NOT NULL DEFAULT false, shared boolean NOT NULL DEFAULT false,
+ team_share boolean NOT NULL DEFAULT false, download_allowed boolean NOT NULL DEFAULT false,
  approved boolean NOT NULL DEFAULT false, generation text NOT NULL DEFAULT 'none' CHECK(generation IN ('none','running','ready','failed')),
  attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 2), started_at timestamptz,
  PRIMARY KEY(mode,number)
@@ -23,4 +24,5 @@ CREATE TABLE IF NOT EXISTS jw_person (
  CHECK(voted_for IS NULL OR voted_for<>number)
 );
 GRANT SELECT,INSERT,UPDATE ON jw_event,jw_group,jw_person TO jade_app;
+
 

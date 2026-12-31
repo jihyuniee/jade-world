@@ -53,7 +53,7 @@ async function snapshot(c,b,m,admin){
  const reveal=published(s); const results=s.phase==='results';
  let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?memberNames(g.number):undefined,count:memberNames(g.number).length,captain:(admin||p?.number===g.number||s.phase==='drawn')&&planned?roster.find(x=>x.included&&x.number===g.number&&x.captain)?.name:undefined,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
  teams=rank(teams,admin||results,s.tiebreak?.rounds||[]);
- return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:ps.length,expectedCount:expected.length,availableNames:((s.phase==='lobby'||planned)&&!p&&!admin&&expected.length)?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,missingNames:admin?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,teamPlan:admin&&s.phase==='lobby'?roster:undefined,planPublished:planned,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,s.tiebreak?await tiePlayers(c,m):ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
+ return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,hostName:m==='field'?s.host_name||null:null,count:ps.length,expectedCount:expected.length,availableNames:((s.phase==='lobby'||planned)&&!p&&!admin&&expected.length)?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,missingNames:admin?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,teamPlan:admin&&s.phase==='lobby'?roster:undefined,planPublished:planned,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,s.tiebreak?await tiePlayers(c,m):ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
 }
 async function tieTeams(c,m){
  return (await c.query(`SELECT g.number,cardinality(g.done)*100 AS score,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1`,[m])).rows;
@@ -198,6 +198,7 @@ module.exports=async(req,res)=>{
  throw error(404,'지원하지 않는 요청입니다.');
  }catch(e){if(!e.status)console.error('event API',e.code||e.name);return res.status(e.status||500).json({error:e.status?e.message:'서버 연결을 확인해 주세요. 잠시 후 다시 시도해 주세요.'})}
 };
+
 
 
 

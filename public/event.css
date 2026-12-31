@@ -136,3 +136,70 @@ body[data-page="join"] .app-cover h1{font-size:clamp(30px,7vw,40px)}
 .plan-controls{display:grid;grid-template-columns:minmax(130px,.8fr) minmax(0,1.5fr);gap:10px;margin:14px 0 0}
 @media(max-width:600px){.plan-grid{grid-template-columns:1fr}.plan-wrap>.form{grid-template-columns:auto 1fr}.plan-wrap>.form button{grid-column:1/-1}.plan-controls{grid-template-columns:1fr}.plan-intro{flex-wrap:wrap;gap:3px}.name-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:380px){.name-panel{padding:15px}.name-panel h2{font-size:18px}.name-grid .name-choice{font-size:14px}.quick-guide>div{grid-template-columns:68px 1fr}}
+
+
+/* Participant landing: one compact map of the whole event. */
+.event-flow{padding:22px;border:1px solid #dce7de;border-radius:20px;background:#fff;box-shadow:0 3px 18px #1a3f2c08}
+.flow-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.flow-heading h2{margin:0;font-size:22px;letter-spacing:-.7px;line-height:1.25}
+.flow-host{display:inline-flex;align-items:center;margin-top:5px;font-size:13px;color:#426b53;font-weight:750;white-space:nowrap}
+.flow-jump{display:inline-flex;align-items:center;gap:2px;white-space:nowrap;color:#17603f;font-size:13px;text-decoration:none;font-weight:750;padding:7px 0}
+.flow-jump svg{width:15px;height:15px}
+.flow-pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.flow-step{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:12px 10px;border-radius:11px;background:#f4f7f4}
+.flow-step>div{min-width:0;flex:1}
+.flow-number{width:24px;height:24px;flex:none;display:grid;place-items:center;background:#deeee2;color:#23613d;border-radius:7px;font-weight:850;font-size:13px;line-height:1}
+.flow-step b{display:block;color:#203d2c;font-size:15px;line-height:1.35;letter-spacing:-.3px}
+.flow-step p{margin:4px 0 0;font-size:13px;line-height:1.45;color:#637268;word-break:keep-all}
+.flow-connector{height:24px;display:grid;place-items:center;color:#86a48e}
+.flow-connector svg{width:17px;height:17px;transform:rotate(90deg)}
+.flow-feature{background:#e9f3eb;border:1px solid #d8e8dc;border-radius:15px;padding:12px}
+.flow-feature>.flow-step{background:transparent;padding:0 1px 10px;align-items:center}
+.flow-feature>.flow-step b{font-size:17px}
+.flow-total{align-self:flex-start;padding:5px 7px;background:#1c6542;color:#fff;border-radius:7px;font-size:12px;font-weight:800;white-space:nowrap}
+.flow-missions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.flow-mission{border-radius:11px;background:white;border:1px solid #dce7de;overflow:hidden;min-width:0}
+.flow-mission-media{height:61px;display:grid;place-items:center;background:#f1e6d3;color:#8c6031;overflow:hidden}
+.flow-mission-media img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 55%}
+.flow-mission-media svg{width:29px;height:29px}
+.flow-mission-text{display:flex;flex-direction:column;gap:3px;padding:9px 8px 8px;line-height:1.35}
+.flow-mission-text b{font-size:14px;color:#213e2d;letter-spacing:-.25px;word-break:keep-all}
+.flow-mission-text span{font-size:11px;color:#64766a;word-break:keep-all}
+.flow-mission-text strong{font-size:12px;color:#247945;margin-top:1px}
+.flow-representative{margin:10px 1px 0;font-size:12px;color:#245d3b;font-weight:750;line-height:1.5;word-break:keep-all}
+.flow-finish{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.flow-finish .flow-step{flex-direction:column;gap:6px;padding:10px}
+.flow-finish .flow-step p{font-size:12px;line-height:1.45}
+.flow-finish .flow-step.conditional{background:#fbf3e3}
+.flow-finish .conditional .flow-number{background:#f1dfb8;color:#865815}
+.flow-finish .conditional b{color:#7c531d}
+.flow-note{margin:15px 0 0;padding:11px 12px;border-radius:10px;background:#f8faf8;color:#647268;font-size:12px;line-height:1.5;word-break:keep-all}
+.flow-note b{display:block;color:#2a5539;margin-bottom:3px;font-size:13px}
+.flow-start{margin-top:14px}
+#team-entry{scroll-margin-top:16px}
+#team-entry:target{border-color:#73a983;box-shadow:0 0 0 3px #c9e4cd}
+.flow-in-game>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;color:#24573b;font-size:15px;font-weight:800;list-style:none}
+.flow-in-game>summary:before{content:'▸';font-size:13px}
+.flow-in-game[open]>summary:before{content:'▾'}
+.flow-in-game>summary .flow-host{margin:0;margin-left:auto;font-size:11px}
+.flow-in-game[open]>.flow-pair{margin-top:15px}
+@media(max-width:430px){
+  .event-flow{padding:16px;margin-top:10px}
+  .flow-heading{gap:7px;margin-bottom:13px}
+  .flow-heading h2{font-size:19px}
+  .flow-host,.flow-jump{font-size:12px}
+  .flow-step{padding:10px 8px;gap:6px}
+  .flow-step b{font-size:14px}.flow-step p{font-size:12px}
+  .flow-feature{padding:9px}
+  .flow-feature>.flow-step b{font-size:15px}
+  .flow-missions{gap:5px}.flow-mission-media{height:48px}
+  .flow-mission-text{padding:7px 5px}.flow-mission-text b{font-size:12px}.flow-mission-text span{font-size:10px}
+  .flow-finish{gap:5px}.flow-finish .flow-step{padding:8px 6px}.flow-finish .flow-step b{font-size:13px}.flow-finish .flow-step p{font-size:11px}
+}
+@media(max-width:350px){.flow-heading{flex-wrap:wrap}.flow-mission-text b{font-size:11px}.flow-mission-text span{font-size:10px}.flow-finish .flow-step b{font-size:12px}}
+/* Keep instructions comfortably legible on smaller phones. */
+@media(max-width:430px){
+ .flow-mission-text b{font-size:13px;line-height:1.32}
+ .flow-mission-text span{font-size:11px;line-height:1.4}
+ .flow-finish .flow-step p{font-size:12px}
+}

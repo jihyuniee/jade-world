@@ -21,3 +21,11 @@ GitHub main → Vercel 자동 배포. `db/schema.sql`은 새 전용 DB에만 적
 - `/explore.html`: 기존 9개 미션 모험 게임. 기존 API, DB 기록은 그대로.
 - 전용 스키마 migration `db/event.sql`. 현장/연습 분리.
 - OpenAI API 키는 Vercel Production 환경변수 `JADE_IMAGE_API_KEY` (미설정 시 생성 비활성화). 선택 모델 `JADE_IMAGE_MODEL`. 연습 모드 유료 호출 금지.
+
+## 동시 사진 미션 및 동점 결승 (v3)
+- `/ ?mode=demo` (공백 없이 `/` 뒤에 `?mode=demo`): 새 연습 공간. `/mc.html?mode=demo`는 연습 MC. 이전 연습 기록은 `?mode=legacy-demo`에서 유지.
+- 조별 독립 사진 제출 · MC 동의 사진 일괄 병렬 생성 · 1인 1표.
+- 1·2위가 미션 점수와 투표수 모두 동점일 때만 A/B 결승. 25초 서버 마감, 선택 비공개, 조원 일치율 점수(100/30/10/0), 필요시 다음 라운드. 현장/연습 데이터 분리.
+- 기존 DB에 `db/teamday-v3.sql`을 1회 적용. 연습 모드 원본/외부 편집은 무료, 실제 AI는 MC가 비용을 확인하고 요청할 때만 조별 1회 가능.
+- `node --test tests/tiebreak.test.js`로 점수 및 순위 검증.
+

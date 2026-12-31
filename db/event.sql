@@ -1,10 +1,10 @@
 -- Independent event workflow. Legacy exploration records are untouched.
 CREATE TABLE IF NOT EXISTS jw_event (
- mode text PRIMARY KEY CHECK(mode IN ('field','demo')),
+ mode text PRIMARY KEY CHECK(mode IN ('field','demo','practice')),
  phase text NOT NULL DEFAULT 'lobby' CHECK(phase IN ('lobby','drawn','play','reveal','vote','results')),
- deadline timestamptz, announcement text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now()
+ deadline timestamptz, tiebreak jsonb, announcement text NOT NULL DEFAULT '', updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO jw_event(mode) VALUES ('field'),('demo') ON CONFLICT DO NOTHING;
+INSERT INTO jw_event(mode) VALUES ('field'),('demo'),('practice') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS jw_group (
  mode text NOT NULL REFERENCES jw_event(mode), number integer NOT NULL CHECK(number>0),
  theme integer NOT NULL CHECK(theme>=0), done text[] NOT NULL DEFAULT '{}',
@@ -23,3 +23,4 @@ CREATE TABLE IF NOT EXISTS jw_person (
  CHECK(voted_for IS NULL OR voted_for<>number)
 );
 GRANT SELECT,INSERT,UPDATE ON jw_event,jw_group,jw_person TO jade_app;
+

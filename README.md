@@ -16,7 +16,7 @@ GitHub main → Vercel 자동 배포. `db/schema.sql`은 새 전용 DB에만 적
 `npm ci`로 서버 의존성을 설치합니다. 정적 UI 미리보기: `python -m http.server 8080 --directory public` (서버 API 제외).
 
 ## 연수 행사 모드 (2026-12)
-- `/`: 이름 등록 → 자동 조 추첨 → 3개 쉬운 미션 → 사진 공개 → 1인 1표.
+- `/`: 이름 등록 → 자동 조 추첨 → 4개 쉬운 미션 → 사진 공개 → 1인 1표.
 - `/mc.html`: MC 진행, 사진 승인 및 OpenAI 편집, 실시간 득표, 시상. `/show.html`: 프로젝터. `/event-guide.html`: 매뉴얼.
 - `/explore.html`: 기존 9개 미션 모험 게임. 기존 API, DB 기록은 그대로.
 - 전용 스키마 migration `db/event.sql`. 현장/연습 분리.
@@ -29,3 +29,6 @@ GitHub main → Vercel 자동 배포. `db/schema.sql`은 새 전용 DB에만 적
 - 기존 DB에 `db/teamday-v3.sql`을 1회 적용. 연습 모드 원본/외부 편집은 무료, 실제 AI는 MC가 비용을 확인하고 요청할 때만 조별 1회 가능.
 - `node --test tests/tiebreak.test.js`로 점수 및 순위 검증.
 
+
+## 인생네컷 (2027-01)
+기존 AI 상황극과 별도로 네컷 미션을 추가했습니다. 각 미션 100점, 총 400점. 사전 적용: migrations/20270101_fourcut.sql. 네컷은 조원과 MC 전용, 공개 투표는 기존 AI 사진만 사용합니다. 선택 동영상은 기기에서만 저장합니다.

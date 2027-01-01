@@ -15,7 +15,7 @@ const themes=[
  ['영화제에서 상을 받았다!','상 받은 기쁨을 표현하고 서로 축하해 주세요.','Photorealistic gala awards stage, spotlights and confetti, joyful celebration.']
 ];
 const phaseNames=['lobby','drawn','play','reveal','vote','results'];
-const missions=['walk','talk','photo'];
+const missions=['walk','talk','photo','fourcut'];
 const sha=s=>createHash('sha256').update(String(s)).digest('hex');
 const eq=(a,b)=>typeof a==='string'&&a.length>0&&typeof b==='string'&&b.length>0&&timingSafeEqual(Buffer.from(sha(a)),Buffer.from(sha(b)));
 const error=(status,message)=>Object.assign(Error(message),{status});
@@ -51,7 +51,7 @@ async function snapshot(c,b,m,admin){
  const memberNames=n=>planned?roster.filter(x=>x.included&&x.number===n).map(x=>x.name):ps.filter(x=>x.number===n).map(x=>x.name);
  const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.team_share,g.download_allowed,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
  const reveal=published(s); const results=s.phase==='results';
- let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?memberNames(g.number):undefined,count:memberNames(g.number).length,captain:(admin||p?.number===g.number||s.phase==='drawn')&&planned?roster.find(x=>x.included&&x.number===g.number&&x.captain)?.name:undefined,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
+ let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?memberNames(g.number):undefined,count:memberNames(g.number).length,captain:(admin||p?.number===g.number||s.phase==='drawn')&&planned?roster.find(x=>x.included&&x.number===g.number&&x.captain)?.name:undefined,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...((admin||p?.number===g.number)?{hasFourcut:g.done.includes('fourcut')}:{}),...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
  teams=rank(teams,admin||results,s.tiebreak?.rounds||[]);
  return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,hostName:m==='field'?s.host_name||null:null,count:ps.length,expectedCount:expected.length,availableNames:((s.phase==='lobby'||planned)&&!p&&!admin&&expected.length)?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,missingNames:admin?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,teamPlan:admin&&s.phase==='lobby'?roster:undefined,planPublished:planned,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,s.tiebreak?await tiePlayers(c,m):ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
 }
@@ -116,7 +116,12 @@ module.exports=async(req,res)=>{
  }
  if(a==='mission'){
   if(!event)throw error(403,'행사 코드가 필요합니다.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'play');const p=await person(c,b,m);if(!p.number||!missions.includes(b.mission))throw error(400,'미션을 확인해 주세요.');
-  if(b.mission==='photo'){
+  if(b.mission==='fourcut'){
+   if(b.consent!==true)throw error(400,'사진 저장 및 MC 열람 동의가 필요합니다.');
+   const data=jpeg(b.jpeg,1200000);
+   const updated=await c.query("UPDATE jw_group SET done=array_append(done,'fourcut'),fourcut_photo=$3 WHERE mode=$1 AND number=$2 AND NOT ('fourcut'=ANY(done))",[m,p.number,data]);
+   if(!updated.rowCount)throw error(409,'이미 네컷 미션을 완료했습니다.');
+  }else if(b.mission==='photo'){
    const g=await group(c,m,p.number);if(g.done.includes('photo'))throw error(409,'이미 사진 미션을 완료했습니다.');
    if(b.skip===true){await c.query("UPDATE jw_group SET done=array_append(done,'photo') WHERE mode=$1 AND number=$2",[m,p.number]);return;}
    if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
@@ -127,6 +132,13 @@ module.exports=async(req,res)=>{
  }
  if(a==='vote'){
  if(!event)throw error(403,'행사 코드가 필요합니다.');await tx(async c=>{const s=await state(c,m,true);requirePhase(s,'vote');const p=await person(c,b,m);if(!p.number)throw error(403,'조 배정 후 투표할 수 있습니다.');const n=groupNum(b.number);if(p.number===n)throw error(400,'우리 조 외의 사진에 투표해 주세요.');const g=await group(c,m,n);if(!g.shared||!g.approved||!g.result)throw error(400,'공개된 사진에만 투표할 수 있습니다.');if(p.voted_for!==null)throw error(409,'이미 한 표를 행사했습니다.');await c.query('UPDATE jw_person SET voted_for=$2 WHERE id=$1',[p.id,n]);});return res.json({ok:true});
+ }
+ if(a==='fourcut-image'){
+  const n=groupNum(b.number);
+  if(!admin){const p=await person(pool,b,m,false);if(!p||p.number!==n)throw error(404,'우리 조의 네컷만 열람할 수 있습니다.');}
+  const r=(await pool.query('SELECT fourcut_photo FROM jw_group WHERE mode=$1 AND number=$2',[m,n])).rows[0];
+  if(!r?.fourcut_photo)throw error(404,'네컷 사진이 없습니다.');
+  return res.json({ok:true,jpeg:r.fourcut_photo,canSave:true});
  }
  if(a==='image'){
   const s=await state(pool,m),g=await group(pool,m,groupNum(b.number)),original=b.original===true;

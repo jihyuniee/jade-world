@@ -8,7 +8,7 @@ INSERT INTO jw_event(mode) VALUES ('field'),('demo'),('practice') ON CONFLICT DO
 CREATE TABLE IF NOT EXISTS jw_group (
  mode text NOT NULL REFERENCES jw_event(mode), number integer NOT NULL CHECK(number>0),
  theme integer NOT NULL CHECK(theme>=0), done text[] NOT NULL DEFAULT '{}',
- photo text, result text, result_kind text CHECK(result_kind IN ('ai','manual','original','sample')),
+ photo text, fourcut_photo text, result text, result_kind text CHECK(result_kind IN ('ai','manual','original','sample')),
  ai_consent boolean NOT NULL DEFAULT false, shared boolean NOT NULL DEFAULT false,
  team_share boolean NOT NULL DEFAULT false, download_allowed boolean NOT NULL DEFAULT false,
  approved boolean NOT NULL DEFAULT false, generation text NOT NULL DEFAULT 'none' CHECK(generation IN ('none','running','ready','failed')),

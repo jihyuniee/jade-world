@@ -1,7 +1,7 @@
 'use strict';
 const {Pool}=require('pg');
 const {rank,startTie,closeTie,safeTie}=require('../lib/tiebreak');
-const {createHash,timingSafeEqual,randomInt}=require('node:crypto');
+const {createHash,timingSafeEqual,randomInt,randomUUID}=require('node:crypto');
 const pool=new Pool({connectionString:process.env.JADE_DATABASE_URL,max:3,idleTimeoutMillis:12000,connectionTimeoutMillis:8000});
 pool.on('error',()=>{});
 const themes=[
@@ -49,9 +49,12 @@ async function snapshot(c,b,m,admin){
  const ps=(await c.query('SELECT id,name,number FROM jw_person WHERE mode=$1 ORDER BY name',[m])).rows;
  const roster=await expectedRoster(c,m),expected=roster.filter(r=>r.included).map(r=>r.name),planned=m==='field'&&s.phase!=='lobby'&&roster.some(r=>r.included&&r.number!=null);
  const memberNames=n=>planned?roster.filter(x=>x.included&&x.number===n).map(x=>x.name):ps.filter(x=>x.number===n).map(x=>x.name);
- const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.team_share,g.download_allowed,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
+ const gs=(await c.query(`SELECT g.number,g.theme,g.done,g.shared,g.team_share,g.download_allowed,g.ai_consent,g.approved,g.generation,g.attempts,g.started_at,g.result_kind,g.fourcut_shared,(g.fourcut_photo IS NOT NULL) AS has_fourcut,(g.photo IS NOT NULL) AS has_photo,(g.result IS NOT NULL) AS has_result,(SELECT count(*)::int FROM jw_person p WHERE p.mode=g.mode AND p.voted_for=g.number) AS votes FROM jw_group g WHERE g.mode=$1 ORDER BY g.number`,[m])).rows;
  const reveal=published(s); const results=s.phase==='results';
- let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?memberNames(g.number):undefined,count:memberNames(g.number).length,captain:(admin||p?.number===g.number||s.phase==='drawn')&&planned?roster.find(x=>x.included&&x.number===g.number&&x.captain)?.name:undefined,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...((admin||p?.number===g.number)?{hasFourcut:g.done.includes('fourcut')}:{}),...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
+ const socialAllowed=admin||p?.number!=null;
+ const likes=socialAllowed?(await c.query('SELECT number,count(*)::int AS count,COALESCE(bool_or(person_id=$2::uuid),false) AS liked FROM jw_fourcut_like WHERE mode=$1 GROUP BY number',[m,p?.id||null])).rows:[];
+ const comments=socialAllowed?(await c.query('SELECT c.id,c.number,c.body,p.name,c.person_id,c.created_at FROM jw_fourcut_comment c JOIN jw_person p ON p.id=c.person_id JOIN jw_group g ON g.mode=c.mode AND g.number=c.number WHERE c.mode=$1 AND (g.fourcut_shared OR $2::boolean) ORDER BY c.created_at DESC LIMIT 600',[m,admin])).rows:[];
+ let teams=gs.map(g=>({number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,members:(admin||p?.number===g.number||s.phase==='drawn')?memberNames(g.number):undefined,count:memberNames(g.number).length,captain:(admin||p?.number===g.number||s.phase==='drawn')&&planned?roster.find(x=>x.included&&x.number===g.number&&x.captain)?.name:undefined,publicPhoto:reveal&&g.shared&&g.approved&&g.has_result,downloadAllowed:reveal&&g.shared&&g.approved&&g.has_result&&g.download_allowed,kind:(admin||reveal)?g.result_kind:null,votes:(admin||results)?g.votes:null,...((admin||p?.number===g.number)?{hasFourcut:g.has_fourcut,fourcutShared:g.fourcut_shared}:{}),...(socialAllowed&&g.has_fourcut&&(g.fourcut_shared||admin)?{publicFourcut:g.fourcut_shared,likes:likes.find(l=>l.number===g.number)?.count||0,liked:likes.find(l=>l.number===g.number)?.liked||false,comments:comments.filter(c=>c.number===g.number).slice(0,40).reverse().map(c=>({id:c.id,body:c.body,name:c.name,mine:c.person_id===p?.id}))}:{}),...(admin?{hasPhoto:g.has_photo,hasResult:g.has_result,shared:g.shared,aiConsent:g.ai_consent,approved:g.approved,generation:g.generation,attempts:g.attempts,startedAt:g.started_at}:{}),...(p?.number===g.number?{hasPhoto:g.has_photo,ownPhoto:g.has_photo&&g.team_share,generation:g.generation,hasResult:g.has_result,shared:g.shared}: {})}));
  teams=rank(teams,admin||results,s.tiebreak?.rounds||[]);
  return {ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,hostName:m==='field'?s.host_name||null:null,count:ps.length,expectedCount:expected.length,availableNames:((s.phase==='lobby'||planned)&&!p&&!admin&&expected.length)?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,missingNames:admin?expected.filter(n=>!ps.some(x=>x.name===n)):undefined,teamPlan:admin&&s.phase==='lobby'?roster:undefined,planPublished:planned,voteCount:gs.reduce((sum,g)=>sum+g.votes,0),teams,me:p?{name:p.name,number:p.number,votedFor:p.voted_for}:null,tiebreak:safeTie(s.tiebreak,s.tiebreak?await tiePlayers(c,m):ps,p,admin),roster:admin?ps.map(({name,number})=>({name,number})):undefined,apiReady:admin?apiReady():undefined,serverTime:new Date().toISOString()};
 }
@@ -119,7 +122,7 @@ module.exports=async(req,res)=>{
   if(b.mission==='fourcut'){
    if(b.consent!==true)throw error(400,'사진 저장 및 MC 열람 동의가 필요합니다.');
    const data=jpeg(b.jpeg,1200000);
-   const updated=await c.query("UPDATE jw_group SET done=array_append(done,'fourcut'),fourcut_photo=$3 WHERE mode=$1 AND number=$2 AND NOT ('fourcut'=ANY(done))",[m,p.number,data]);
+   const updated=await c.query("UPDATE jw_group SET done=array_append(done,'fourcut'),fourcut_photo=$3,fourcut_shared=$4 WHERE mode=$1 AND number=$2 AND NOT ('fourcut'=ANY(done))",[m,p.number,data,b.shared===true]);
    if(!updated.rowCount)throw error(409,'이미 네컷 미션을 완료했습니다.');
   }else if(b.mission==='photo'){
    const g=await group(c,m,p.number);if(g.done.includes('photo'))throw error(409,'이미 사진 미션을 완료했습니다.');
@@ -135,10 +138,37 @@ module.exports=async(req,res)=>{
  }
  if(a==='fourcut-image'){
   const n=groupNum(b.number);
-  if(!admin){const p=await person(pool,b,m,false);if(!p||p.number!==n)throw error(404,'우리 조의 네컷만 열람할 수 있습니다.');}
-  const r=(await pool.query('SELECT fourcut_photo FROM jw_group WHERE mode=$1 AND number=$2',[m,n])).rows[0];
-  if(!r?.fourcut_photo)throw error(404,'네컷 사진이 없습니다.');
+  const p=admin?null:await person(pool,b,m,false);
+  const r=(await pool.query('SELECT fourcut_photo,fourcut_shared FROM jw_group WHERE mode=$1 AND number=$2',[m,n])).rows[0];
+  if(!r?.fourcut_photo||(!admin&&(!p?.number||(p.number!==n&&!r.fourcut_shared))))throw error(404,'열람 권한이 있는 네컷만 볼 수 있습니다.');
   return res.json({ok:true,jpeg:r.fourcut_photo,canSave:true});
+ }
+ if(['fourcut-like','fourcut-comment','fourcut-comment-delete','fourcut-hide'].includes(a)){
+  await tx(async c=>{
+   const n=groupNum(b.number);await state(c,m,true);const p=admin?null:await person(c,b,m);
+   if(!admin&&!p?.number)throw error(403,'조 배정 후 이용할 수 있습니다.');
+   const g=(await c.query('SELECT fourcut_shared,(fourcut_photo IS NOT NULL) AS has_photo FROM jw_group WHERE mode=$1 AND number=$2',[m,n])).rows[0];
+   if(!g?.has_photo)throw error(404,'네컷 사진이 없습니다.');
+   if(a==='fourcut-hide'){
+    if(!admin&&p.number!==n)throw error(403,'우리 조 사진만 숨길 수 있습니다.');
+    await c.query('UPDATE jw_group SET fourcut_shared=false WHERE mode=$1 AND number=$2',[m,n]);return;
+   }
+   if(a==='fourcut-comment-delete'){
+    if(!uid(b.commentId))throw error(400,'댓글을 확인해 주세요.');
+    await c.query('DELETE FROM jw_fourcut_comment WHERE mode=$1 AND number=$2 AND id=$3 AND ($4::boolean OR person_id=$5::uuid)',[m,n,b.commentId,admin,p?.id||null]);return;
+   }
+   if(admin||!g.fourcut_shared)throw error(403,'참가자가 공개된 사진에만 반응할 수 있습니다.');
+   if(a==='fourcut-like'){
+    if(b.liked===true)await c.query('INSERT INTO jw_fourcut_like(mode,number,person_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[m,n,p.id]);
+    else await c.query('DELETE FROM jw_fourcut_like WHERE mode=$1 AND number=$2 AND person_id=$3',[m,n,p.id]);
+   }else{
+    const body=typeof b.body==='string'?b.body.trim():'';
+    if(!body||body.length>200)throw error(400,'댓글은 1~200자로 작성해 주세요.');
+    const count=(await c.query('SELECT count(*)::int AS count FROM jw_fourcut_comment WHERE mode=$1 AND person_id=$2',[m,p.id])).rows[0].count;
+    if(count>=40)throw error(409,'댓글 작성 한도에 도달했습니다.');
+    await c.query('INSERT INTO jw_fourcut_comment(id,mode,number,person_id,body) VALUES($1,$2,$3,$4,$5)',[randomUUID(),m,n,p.id,body]);
+   }
+  });return res.json({ok:true});
  }
  if(a==='image'){
   const s=await state(pool,m),g=await group(pool,m,groupNum(b.number)),original=b.original===true;

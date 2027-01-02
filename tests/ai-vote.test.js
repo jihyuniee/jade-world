@@ -13,7 +13,7 @@ test('AI: success, provider failure and a stuck request all leave a usable photo
   assert.equal((await status(d)).teams.find(t=>t.number===4).kind,'original');
   process.env.JADE_IMAGE_API_KEY='k';
   assert.equal((await call('mission',{...who(a),...body})).data.ai,true);
-  global.fetch=async()=>({ok:true,json:async()=>({data:[{b64_json:'/9j/2Q=='}]})});
+  global.fetch=async(url,options)=>{const prompt=options.body.get('prompt');assert.match(prompt,/Never horizontally mirror or flip/);assert.match(prompt,/left-to-right order/);return {ok:true,json:async()=>({data:[{b64_json:'/9j/2Q=='}]})}};
   assert.equal((await call('generate',who(a))).status,200);assert.equal((await status(a)).teams.find(t=>t.number===1).kind,'ai');
   assert.equal((await status(b)).teams.find(t=>t.number===1).publicPhoto,false,'hidden until the vote');
   assert.equal((await call('image',{...who(b),number:1})).status,404);

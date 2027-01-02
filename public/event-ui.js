@@ -131,7 +131,8 @@
   return (running?'<section class="card making"><div class="spinner"></div><div><b>AI가 장면을 만들고 있어요</b><p>1~3분쯤 걸립니다. 다른 미션을 먼저 하셔도 됩니다.</p></div></section>':t.generation==='failed'?'<section class="notice">AI 사진을 만들지 못해 원본 사진을 사용합니다.</section>':'')+'<div class="single">'+tile(it,t)+'</div>'+(state.apiReady&&t.shared&&t.aiConsent&&!running&&state.phase==='play'?'<div class="pair">'+(t.attempts<2?'<button class="btn line" data-act="ai-again">AI로 '+(t.kind==='ai'?'다시 ':'')+'만들기</button>':'')+(t.kind==='ai'?'<button class="btn line" data-act="original">원본으로 바꾸기</button>':'')+'</div>':'')+(!running?'<button class="btn line full" data-act="photo-redo">사진 다시 찍기 / 교체</button>':'');
  }
  function photoForm(t){
-  return '<section class="theme"><small>우리 조의 장면</small><h2>'+esc(t.theme[0])+'</h2><p>'+esc(t.theme[1])+'</p></section><section class="card"><div class="photo-box '+(photo?'has':'')+'">'+(photo?'<img src="'+photo+'" alt="선택한 단체사진">':'<div class="photo-empty">'+icon('photo')+'<span>다 같이 나오게 가로로 한 장</span></div>')+'</div><div class="pair"><label class="btn '+(photo?'line':'')+'">사진 찍기<input type="file" accept="image/*" capture="environment" data-photo></label><label class="btn line">앨범에서 선택<input type="file" accept="image/*" data-photo></label></div>'+
+  return '<section class="theme"><small>우리 조의 장면</small><h2>'+esc(t.theme[0])+'</h2><p>'+esc(t.theme[1])+'</p></section><section class="card"><div class="photo-box '+(photo?'has':'')+'">'+(photo?'<img src="'+photo+'" alt="선택한 단체사진">':'<div class="photo-empty">'+icon('photo')+'<span>다 같이 나오게 가로로 한 장</span></div>')+'</div><div class="pair"><button type="button" class="btn '+(photo?'line':'')+'" data-act="photo-camera">'+(photo?'다시 찍기':'사진 찍기')+'</button><label class="btn line">앨범에서 선택<input type="file" accept="image/*" data-photo></label></div>'+
+   (photo?'<p class="muted">왼쪽·오른쪽이 실제 모습과 같은지 확인하세요. <button type="button" class="link" data-act="photo-flip">좌우 바로잡기</button></p>':'')+
    (photo?'<div class="consent"><label class="tick"><input type="checkbox" data-c="consent"><span>조원 모두 사진 저장과 우리 조 열람에 동의합니다. <small>필수</small></span></label><label class="tick"><input type="checkbox" data-c="shared"><span>전체 갤러리 공개·저장과 투표 참여에 동의합니다. <small>선택</small></span></label><label class="tick"><input type="checkbox" data-c="ai" '+(state.apiReady?'':'disabled')+'><span>OpenAI로 사진을 보내 AI 장면으로 편집하는 데 동의합니다. <small>'+(state.apiReady?'선택 · 공개 동의 필요':'AI 키 미설정 또는 체험 모드 · 원본 사용')+'</small></span></label></div><button class="btn gold full" data-act="photo-submit">'+(replacePhoto?'교체 사진 제출 · 점수 유지':'사진 제출 · 100점')+'</button>':''+(preview?'<button class="btn line full" data-act="photo-sample">체험용 사진 사용</button>':'')+''+(replacePhoto?'':'<button class="link" data-act="photo-skip">사진 없이 참여하기</button>')+'')+'</section>';
  }
  function team(t){
@@ -328,12 +329,51 @@
   finally{busy=false;document.body.classList.remove('busy')}
   if(state?.me){tab='team';search='';render();scrollTo(0,0)}
  }
+ // Draw the camera frame as delivered, without the mirror transform used by selfie previews.
+ function cameraJPEG(source,w,h,flip=false){
+  if(!w||!h)throw Error('사진을 다시 찍어 주세요.');
+  const c=document.createElement('canvas'),s=Math.min(1,1600/Math.max(w,h));c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));
+  const g=c.getContext('2d');if(flip){g.translate(c.width,0);g.scale(-1,1)}g.drawImage(source,0,0,c.width,c.height);
+  for(const q of [.85,.72,.58,.42]){const d=c.toDataURL('image/jpeg',q);if(d.length<=1150000)return d}
+  throw Error('사진이 너무 큽니다. 다른 사진을 선택해 주세요.');
+ }
  async function compress(file){
   if(!file||file.size>35*1024*1024)throw Error('사진이 너무 큽니다. 다른 사진을 선택해 주세요.');
   const u=URL.createObjectURL(file);
-  try{const im=new Image();im.src=u;await im.decode();const c=document.createElement('canvas'),s=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight));c.width=Math.round(im.naturalWidth*s);c.height=Math.round(im.naturalHeight*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
-   for(const q of [.85,.72,.58,.42]){const d=c.toDataURL('image/jpeg',q);if(d.length<=1150000)return d}throw Error('사진이 너무 큽니다. 다른 사진을 선택해 주세요.')}
+  try{const im=new Image();im.src=u;await im.decode();return cameraJPEG(im,im.naturalWidth,im.naturalHeight)}
   catch(e){throw e.message?.startsWith('사진')?e:Error('사진을 열 수 없습니다. JPG 또는 PNG 사진을 선택해 주세요.')}finally{URL.revokeObjectURL(u)}
+ }
+ function openPhotoCamera(){
+  const team=state.me?.number,d=document.createElement('dialog');d.className='sheet ai-camera';
+  d.innerHTML='<h2>AI 상황극 사진 촬영</h2><video autoplay muted playsinline aria-label="좌우 반전 없는 카메라 미리보기"></video><p role="status" aria-live="polite">카메라를 켜는 중입니다…</p><div class="pair"><button type="button" class="btn line" data-camera="switch" disabled>카메라 전환</button><button type="button" class="btn gold" data-camera="shoot" disabled>사진 찍기</button></div><label class="btn line full">휴대폰 카메라로 찍기<input type="file" accept="image/*" capture="environment" data-camera="native"></label><button type="button" class="btn line full" data-camera="close">닫기</button>';
+  const video=$('video',d),status=$('[role=status]',d),shoot=$('[data-camera=shoot]',d),swap=$('[data-camera=switch]',d),native=$('[data-camera=native]',d);
+  let stream=null,run=0,closed=false,facing='environment';
+  const stop=()=>{const s=stream;stream=null;if(s)s.getTracks().forEach(t=>t.stop());video.srcObject=null};
+  const enabled=ok=>{shoot.disabled=!ok;swap.disabled=!ok};
+  const valid=()=>state?.me?.number===team&&state.phase==='play'&&mission==='photo';
+  function close(){if(d.open)d.close()}
+  async function start(){
+   const id=++run;stop();enabled(false);status.textContent='카메라를 켜는 중입니다…';
+   try{
+    if(!navigator.mediaDevices?.getUserMedia)throw Error('unsupported');
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:960}},audio:false});
+    if(closed||id!==run||!d.open){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;video.srcObject=s;await video.play();
+    if(closed||id!==run||!d.open)return;
+    s.getVideoTracks()[0].onended=()=>{if(stream===s){stop();enabled(false);status.textContent='카메라 연결이 끊겼습니다. 휴대폰 카메라를 사용해 주세요.'}};
+    enabled(true);status.textContent='실제 좌우 방향 그대로 촬영합니다.';
+   }catch{if(!closed&&id===run){stop();enabled(false);status.textContent='카메라 권한을 확인하거나 아래 휴대폰 카메라로 찍어 주세요.'}}
+  }
+  function accept(jpeg){if(!valid()){close();return toast('미션 화면을 다시 열어 주세요.',true)}photo=jpeg;close();render()}
+  shoot.onclick=()=>{try{accept(cameraJPEG(video,video.videoWidth,video.videoHeight))}catch(e){status.textContent=e.message}};
+  swap.onclick=()=>{facing=facing==='environment'?'user':'environment';start()};
+  native.addEventListener('click',()=>{++run;stop();enabled(false);status.textContent='휴대폰 카메라에서 찍은 사진을 확인해 주세요.'});
+  native.addEventListener('cancel',()=>{if(!closed&&d.open)start()});
+  native.addEventListener('change',async()=>{const f=native.files[0];if(!f)return;try{const jpeg=await compress(f);if(!closed&&d.open)accept(jpeg)}catch(e){status.textContent=e.message}});
+  $('[data-camera=close]',d).onclick=close;
+  const pagehide=()=>{++run;stop();close()};
+  d.onclose=()=>{closed=true;++run;stop();removeEventListener('pagehide',pagehide);d.remove()};
+  addEventListener('pagehide',pagehide);document.body.append(d);d.showModal();start();
  }
  function makeAI(){   // runs on the server even if this phone is closed; a failure falls back to the original photo
   api('generate',{}, {long:true}).then(r=>{toast(r.fallback?'AI 사진을 만들지 못해 원본 사진을 사용합니다.':'AI 사진이 완성되었습니다!');refresh(true)},e=>{if(!e.network)toast(e.message,true);refresh(true)});setTimeout(()=>refresh(true),1200);
@@ -348,6 +388,8 @@
   async booth(){const n=state.me.number,t=mine(),replace=t.done.includes('fourcut'),revision=t.revision;if(replace&&!await ask('네컷을 다시 만들까요?','새 사진으로 교체하면 이전 네컷의 좋아요와 댓글은 초기화됩니다. 100점은 그대로 유지됩니다.','다시 촬영'))return;JadeFourcut.open({team:n,sample:preview,draftKey:'jw-booth-'+mode+'-'+n,onSubmit:async(jpeg,shared)=>{
     try{await api('mission',{mission:'fourcut',jpeg,consent:true,shared,replace,revision})}catch(e){if(e.network){await refresh(true);if(replace||!mine()?.done.includes('fourcut'))throw e}else throw e}   // the answer may be lost although the photo arrived
     mission='';toast(replace?'인생네컷을 바꿨습니다 · 점수 유지':'인생네컷을 제출했습니다 · +100점');await refresh(true);scrollTo(0,0)}})},
+  'photo-camera'(){openPhotoCamera()},
+  async 'photo-flip'(){const before=photo;if(!before)return;try{const im=new Image();im.src=before;await im.decode();if(photo!==before||mission!=='photo')return;photo=cameraJPEG(im,im.naturalWidth,im.naturalHeight,true);render()}catch(e){toast(e.message,true)}},
   'photo-redo'(){replacePhoto=true;replaceRevision=mine().revision;photo=null;render()},
   async 'photo-submit'(){
    const c=k=>$('[data-c="'+k+'"]').checked;if(!c('consent'))return toast('조원 모두의 동의를 먼저 확인해 주세요.',true);if(c('ai')&&!c('shared'))return toast('AI 사진은 전체 공개에 동의한 경우에만 만들 수 있습니다.',true);

@@ -146,3 +146,6 @@ table{width:100%;border-collapse:collapse;font-size:16px}th,td{padding:8px 4px;b
 @media(max-width:350px){.tabs button{font-size:14px}.cover-notes i{font-size:14px}.notes{gap:14px 8px}.note{padding-inline:10px}.panel{padding-inline:12px}body{font-size:16px}main{padding-inline:14px}.names{grid-template-columns:1fr 1fr}.album.fourcut{gap:10px}.mission{grid-template-columns:78px minmax(0,1fr)}.tile-cap i{display:none}.frame-show canvas{height:220px}.frame-show canvas+canvas{height:170px}.pair .btn{font-size:16px;padding-inline:6px}}
 @media(min-width:700px){.notes{grid-template-columns:repeat(3,minmax(0,1fr))}.album.fourcut{grid-template-columns:repeat(3,1fr)}}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;scroll-behavior:auto!important}.spinner{animation-duration:2s!important}}
+
+/* AI scene camera: preview and JPEG both retain the camera’s real left/right orientation. */
+.ai-camera{max-height:calc(100dvh - 12px);overflow:auto}.ai-camera video{display:block;width:100%;max-height:45vh;object-fit:contain;aspect-ratio:4/3;background:#20242a;border-radius:12px;transform:none}.ai-camera [role=status]{margin-bottom:10px;font-size:15px}

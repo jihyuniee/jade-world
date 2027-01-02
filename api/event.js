@@ -219,7 +219,7 @@ async function generate(photo,theme){
  const form=new FormData();
  form.set('model',process.env.JADE_IMAGE_MODEL||'gpt-image-2.6-flare');
  form.set('image',new Blob([Buffer.from(photo.slice(23),'base64')],{type:'image/jpeg'}),'team.jpg');
- form.set('prompt','Edit the uploaded consensual adult group photograph into an amusing, realistic team adventure poster. Preserve the number, faces, approximate age, arrangement and expressions of all visible people; do not add or remove group members, do not sexualize, demean, or alter anyone’s identity. Keep every face visible. '+themes[theme%themes.length][2]+' No text, no captions, no logos.');
+ form.set('prompt','Edit the uploaded consensual adult group photograph into an amusing, realistic team adventure poster. Preserve the number, faces, approximate age, arrangement and expressions of all visible people; do not add or remove group members, do not sexualize, demean, or alter anyone’s identity. Keep every face visible. Never horizontally mirror or flip the image, even for a selfie: preserve each person’s left-to-right order, original facing direction, and the left/right side of asymmetric facial features, gestures, clothing and accessories. '+themes[theme%themes.length][2]+' No text, no captions, no logos.');
  form.set('quality','medium');form.set('output_format','jpeg');form.set('output_compression','65');form.set('n','1');
  const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{Authorization:'Bearer '+process.env.JADE_IMAGE_API_KEY},body:form,signal:AbortSignal.timeout(240000)});
  if(!r.ok)throw Error('provider '+r.status);

@@ -56,4 +56,4 @@ npm test
 `public/fonts/gowun-batang.woff2`는 화면 제목에 쓰인 글자만 담고 있습니다. 제목에 새 글자를 넣으면 글꼴 파일도 다시 만들어야 합니다. 글꼴 라이선스: `public/fonts/OFL.txt`.
 
 ## AI 사진 키 설정
-OpenAI 플랫폼에서 프로젝트 API 키를 발급하고 결제/사용 한도를 설정합니다. Vercel jade-world → Settings → Environment Variables에서 `JADE_IMAGE_API_KEY`를 Production Secret으로 추가한 후 재배포합니다. 키는 소스·브라우저·공유 문서에 넣지 않습니다. 선택 `JADE_IMAGE_MODEL`은 계정에서 지원되는 이미지 편집 모델(기본 `gpt-image-1`)을 지정합니다. 키 미설정·생성 실패 시 원본 사진으로 미션과 투표를 진행합니다.
+OpenAI 플랫폼에서 프로젝트 API 키를 발급하고 결제/사용 한도를 설정합니다. Vercel jade-world → Settings → Environment Variables에서 `JADE_IMAGE_API_KEY`를 Production Secret으로 추가한 후 재배포합니다. 키는 소스·브라우저·공유 문서에 넣지 않습니다. 선택 `JADE_IMAGE_MODEL`은 계정에서 지원되는 이미지 편집 모델(기본 `gpt-image-2.6-flare`)을 지정합니다. 키 미설정·생성 실패 시 원본 사진으로 미션과 투표를 진행합니다.

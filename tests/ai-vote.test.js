@@ -27,7 +27,7 @@ test('AI: success, provider failure and a stuck request all leave a usable photo
  }finally{delete process.env.JADE_IMAGE_API_KEY;global.fetch=realFetch;console.error=log}
 });
 test('finishing every mission opens the vote; the vote closes when all have voted; clear winner',async()=>{
- const {people,teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[6]});
+ const {people,teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[6]});assert.equal((await status(teams[1][0])).phase,'play');assert.equal((await call('finish-missions',who(teams[1][0]))).status,200);
  let s=await status(teams[2][0]);assert.equal(s.phase,'vote');assert.equal(s.teams.filter(t=>t.publicPhoto).length,5);assert.ok(s.teams.every(t=>t.votes===null),'votes stay secret');
  assert.equal((await call('vote',{...who(teams[1][0]),number:1})).status,400);assert.equal((await call('vote',{...who(teams[1][0]),number:6})).status,400);
  assert.equal((await call('close-vote',who(teams[1][0]))).status,409);
@@ -36,15 +36,14 @@ test('finishing every mission opens the vote; the vote closes when all have vote
  s=await status(people[0]);assert.equal(s.phase,'results');assert.equal(s.tiebreak,null);
  assert.deepEqual(s.teams.slice(0,2).map(t=>[t.number,t.rank]),[[1,1],[2,2]]);assert.equal(s.teams.reduce((n,t)=>n+t.votes,0),28);
 });
-test('the mission deadline closes play after a short grace, the vote deadline closes the vote',async()=>{
- const {teams}=await H.event(),a=teams[1][0];await call('start',who(a));
- await call('mission',{...who(a),mission:'photo',jpeg:JPEG,consent:true,shared:true});
- await expire('20 seconds');assert.equal((await status(a)).phase,'play');assert.equal((await call('mission',{...who(a),mission:'walk'})).status,200);
- await expire('70 seconds');assert.equal((await status(a)).phase,'vote');assert.equal((await call('mission',{...who(a),mission:'talk'})).status,409);
- await expire('1 second');assert.equal((await status(a)).phase,'results');
+test('old deadlines never close missions or voting; team leads open voting after completion',async()=>{
+ const {teams}=await H.event(),a=teams[1][0];await expire('2 hours');assert.equal((await status(a)).phase,'play');
+ assert.equal((await call('finish-missions',who(a))).status,409);
+ await H.finishAll(teams);assert.equal((await status(a)).canFinish,true);
+ assert.equal((await call('finish-missions',who(a))).status,200);await expire('2 hours');assert.equal((await status(a)).phase,'vote');
 });
 test('no public photo at all goes straight to results',async()=>{
- const {teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[1,2,3,4,5,6]});
+ const {teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[1,2,3,4,5,6]});await call('finish-missions',who(teams[1][0]));
  const s=await status(teams[1][0]);assert.equal(s.phase,'results');assert.equal(s.tiebreak.targets.length,6);
 });
 
@@ -58,6 +57,6 @@ test('the vote does not open between the last submission and the start of AI gen
   assert.equal((await status(teams[2][0])).phase,'play');
   global.fetch=async()=>({ok:true,json:async()=>({data:[{b64_json:'/9j/2Q=='}]})});
   assert.equal((await call('generate',who(lead))).status,200);
-  const s=await status(teams[2][0]);assert.equal(s.phase,'vote');assert.equal(s.teams.find(t=>t.number===1).kind,'ai');
+  assert.equal((await call('finish-missions',who(lead))).status,200);const s=await status(teams[2][0]);assert.equal(s.phase,'vote');assert.equal(s.teams.find(t=>t.number===1).kind,'ai');
  }finally{delete process.env.JADE_IMAGE_API_KEY;global.fetch=realFetch}
 });

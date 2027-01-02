@@ -8,7 +8,7 @@ test('28 people joining at the same time land in six balanced teams, each with o
  const {teams}=await H.event();
  assert.deepEqual(Object.values(teams).map(t=>t.length).sort(),[4,4,5,5,5,5]);
  for(const t of Object.values(teams)){assert.equal(t.filter(p=>p.lead).length,1);const s=await status(t[0]);assert.equal(s.teams.find(x=>x.number===s.me.number).members.length,t.length)}
- assert.equal((await status(teams[1][0])).phase,'drawn');
+ assert.equal((await status(teams[1][0])).phase,'play');
  assert.equal(new Set((await status(teams[1][0])).teams.map(t=>t.theme[0])).size,6);
 });
 test('a saved plan is used as is',async()=>{
@@ -30,16 +30,14 @@ test('join: retry with the same credential succeeds, name theft is refused, a te
  assert.equal((await call('join',{...c,name:a.name})).data.id,a.id,'retry after a lost response');
  assert.equal((await status({id:a.id,token:c.token})).me.lead,true);assert.equal((await status(b)).me.lead,false);
 });
-test('only a team lead starts, and only when every team is represented',async()=>{
+test('assigned teams can immediately explore without a timer or waiting for another team',async()=>{
  const {teams}=await H.event(),lead=teams[3][0],member=teams[3][1];
- assert.equal((await call('start',who(member))).status,403);
  for(const p of teams[2])await call('person-release',{name:p.name},{admin:true});
- assert.match((await call('start',who(lead))).data.error,/2조/);
- await join(teams[2][0].name);
- assert.equal((await call('mission',{...who(lead),mission:'walk'})).status,409);
- assert.equal((await call('start',{...who(lead),minutes:40})).status,200);
- const s=await status(lead);assert.equal(s.phase,'play');const left=Date.parse(s.deadline)-Date.now();assert.ok(left>39*60000&&left<=40*60000+2000);
- assert.equal((await call('extend',who(member))).status,403);assert.equal((await call('extend',who(lead))).status,200);
+ const s=await status(lead);assert.equal(s.phase,'play');assert.equal(s.deadline,null);
+ assert.equal((await call('mission',{...who(lead),mission:'walk'})).status,200);
+ assert.equal((await call('finish-missions',who(member))).status,403);
+ assert.equal((await call('finish-missions',who(lead))).status,409);
+ assert.equal((await call('extend',who(lead))).status,409);
 });
 test('missions: simultaneous duplicates score once and sync to the whole team',async()=>{
  const {teams}=await H.event();await call('start',who(teams[1][0]));
@@ -67,4 +65,24 @@ test('fourcut privacy, likes, comments and deletion',async()=>{
  assert.equal((await call('fourcut-comment-delete',{...who(a),commentId:t.comments[0].id})).status,403);
  assert.equal((await call('fourcut-comment-delete',{...who(b),commentId:t.comments[0].id})).status,200);
  await call('photo-share',{...who(a),kind:'fourcut',shared:false});assert.equal((await call('fourcut-image',{...who(b),number:1})).status,404);
+});
+
+test('fourcut can be replaced before voting, without duplicate points; old social reactions are cleared',async()=>{
+ const {teams}=await H.event(),a=teams[1][0],b=teams[2][0];
+ await call('mission',{...who(a),mission:'fourcut',jpeg:JPEG,consent:true,shared:true});
+ await call('fourcut-like',{...who(b),number:1,liked:true});await call('fourcut-comment',{...who(b),number:1,body:'old'});
+ const revision=(await status(a)).teams.find(t=>t.number===1).revision;
+ assert.equal((await call('mission',{...who(a),mission:'fourcut',jpeg:JPEG,consent:true,shared:true,replace:true,revision:'stale'})).status,409);
+ const newJpeg='data:image/jpeg;base64,/9gA/9k=';
+ assert.equal((await call('mission',{...who(a),mission:'fourcut',jpeg:newJpeg,consent:true,shared:true,replace:true,revision})).status,200);
+ const t=(await status(b)).teams.find(t=>t.number===1);assert.equal(t.score,100);assert.equal(t.likes,0);assert.equal(t.comments.length,0);
+ assert.equal((await call('fourcut-image',{...who(b),number:1})).data.jpeg,newJpeg);
+});
+test('a photo can be replaced prior to voting, without duplicate points',async()=>{
+ const {teams}=await H.event(),a=teams[1][0];
+ await call('mission',{...who(a),mission:'photo',jpeg:JPEG,consent:true,shared:true});
+ const revision=(await status(a)).teams.find(x=>x.number===1).revision,newJpeg='data:image/jpeg;base64,/9gA/9k=';
+ assert.equal((await call('mission',{...who(a),mission:'photo',jpeg:newJpeg,consent:true,shared:true,replace:true,revision})).status,200);
+ assert.equal((await status(a)).teams.find(x=>x.number===1).score,100);
+ assert.equal((await call('image',{...who(a),number:1,original:true})).data.jpeg,newJpeg);
 });

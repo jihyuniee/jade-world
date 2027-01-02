@@ -6,7 +6,7 @@ const expire=sql=>H.query(`UPDATE jw_event SET deadline=now()-interval '${sql}' 
 
 
 test('tie final: absent people do not count, secret answers, always ends with a distinct 1st and 2nd',async()=>{
- const {teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[1,2,3,4,5,6]});
+ const {teams}=await H.event();await call('start',who(teams[1][0]));await H.finishAll(teams,{skipPhoto:[1,2,3,4,5,6]});await call('finish-missions',who(teams[1][0]));
  await call('person-release',{name:teams[1].at(-1).name},{admin:true});teams[1].pop();
  const clock=Date.now;let shift=0;Date.now=()=>clock()+shift;
  try{
@@ -30,7 +30,7 @@ test('operator: permissions, late arrival, regroup, redo, step back, audit, rese
  let plan=(await status(null,op)).roster.map(({name,number,captain,included})=>({name,number,captain,included}));
  const mover=plan.find(x=>!x.captain&&x.number===1);mover.number=6;assert.equal((await call('plan-save',{plan},op)).status,200);
  assert.equal((await status(people.find(p=>p.name===mover.name))).me.number,6);
- await call('start',who(a));await H.finishAll(teams);assert.equal((await status(a)).phase,'vote');
+ await call('start',who(a));await H.finishAll(teams);await call('finish-missions',who(a));assert.equal((await status(a)).phase,'vote');
  assert.equal((await call('back',{},op)).status,409);await call('mission-reset',{number:1,mission:'photo'},op);assert.equal((await call('back',{},op)).status,200);
  let s=await status(a);assert.equal(s.phase,'play');assert.equal(s.teams.find(t=>t.number===1).hasPhoto,false);
  const au=(await call('audit',{},op)).data.audit.find(x=>x.mode==='field');assert.equal(au.roster,29);assert.equal(au.people,29);assert.equal(au.photos,5);

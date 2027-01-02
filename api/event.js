@@ -9,9 +9,6 @@ pool.on('error',()=>{});
 
 const MISSIONS=['walk','photo','fourcut','talk'];
 const TEAM_COUNT=6;
-const DEFAULT_MINUTES=40;
-const VOTE_MINUTES=10;
-const CLOSE_GRACE_MS=60000;          // uploads already in flight at the deadline still count
 const AI_STALE_MS=5*60000;
 const TIE_COUNTDOWN_MS=5000,TIE_ANSWER_MS=25000;
 const PHOTO_MAX=1200000,FOURCUT_MAX=2400000;
@@ -27,7 +24,6 @@ const isToken=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const cleanName=s=>typeof s==='string'?s.normalize('NFKC').trim().replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').slice(0,30):'';
 const modeOf=s=>s==='practice'?'practice':s==='demo'?'demo':'field';
 const aiReady=()=>!!process.env.JADE_IMAGE_API_KEY;
-const minutesOf=(v,fallback)=>Math.min(120,Math.max(5,Math.round(Number(v)||fallback)));
 function groupNum(v){const n=Number(v);if(!Number.isInteger(n)||n<1||n>100)throw error(400,'조 번호를 확인해 주세요.');return n}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=randomInt(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
 function jpeg(v,max){
@@ -58,7 +54,7 @@ async function getPerson(c,b,m,required=true){
 }
 const getRoster=async(c,m)=>m!=='field'?[]:(await c.query('SELECT name,team_number AS number,is_captain AS captain,included FROM jw_expected_roster WHERE mode=$1 ORDER BY sort_order,name',[m])).rows;
 // Never select the photo columns here: one row can be several megabytes.
-const GROUP_COLS="number,theme,done,shared,team_share,download_allowed,ai_consent,approved,generation,attempts,started_at,result_kind,fourcut_shared,(fourcut_photo IS NOT NULL) AS has_fourcut,(photo IS NOT NULL) AS has_photo,(result IS NOT NULL) AS has_result";
+const GROUP_COLS="xmin::text AS revision,number,theme,done,shared,team_share,download_allowed,ai_consent,approved,generation,attempts,started_at,result_kind,fourcut_shared,(fourcut_photo IS NOT NULL) AS has_fourcut,(photo IS NOT NULL) AS has_photo,(result IS NOT NULL) AS has_result";
 async function getGroup(c,m,n){
  const g=(await c.query(`SELECT ${GROUP_COLS} FROM jw_group WHERE mode=$1 AND number=$2`,[m,n])).rows[0];
  if(!g)throw error(404,'조가 없습니다.');return g;
@@ -80,6 +76,7 @@ async function load(c,m,state){
 }
 const scoreRows=d=>d.groups.map(g=>({number:g.number,score:g.done.length*100,votes:g.votes}));
 const votable=g=>g.shared&&g.approved&&g.has_result;
+const canFinish=d=>{const active=d.groups.filter(g=>g.members.some(x=>x.connected)||g.done.length);return d.s.phase==='play'&&active.length>=2&&active.every(g=>g.done.length===MISSIONS.length)&&!d.groups.some(g=>g.generation==='running')};
 // Team lead = the captain, or the earliest connected member while the captain is not connected.
 function leadOf(d,n){
  const g=d.groups.find(x=>x.number===n);if(!g)return null;
@@ -132,7 +129,7 @@ async function setPhase(c,m,phase,minutes=null){
 async function publishPlan(c,m,d){
  let plan;
  try{plan=validatePlan(d.roster,d.roster)}catch{plan=autoPlan(d.roster)}   // keep a saved plan; otherwise balance into six teams
- await writePlan(c,m,plan);await applyPlan(c,m,plan);await setPhase(c,m,'drawn');
+ await writePlan(c,m,plan);await applyPlan(c,m,plan);await setPhase(c,m,'play');
 }
 
 // ---------- automatic progress (replaces the former MC page) ----------
@@ -140,20 +137,19 @@ async function saveTie(c,m,tie){await c.query('UPDATE jw_event SET tiebreak=$2::
 const useOriginal=(c,m,n,generation)=>c.query("UPDATE jw_group SET result=photo,result_kind='original',generation=$3,approved=true WHERE mode=$1 AND number=$2 AND photo IS NOT NULL",[m,n,generation]);
 // Returns the next automatic step, or null. Pure, so that a plain status read can decide without locking.
 function nextStep(d,now=Date.now()){
- const {s}=d,late=s.deadline&&now>Date.parse(s.deadline);
+ const {s}=d;
  if(s.phase==='lobby')return d.expected.length>1&&d.joined.length?'publish':null;
+ if(s.phase==='drawn'&&d.groups.length&&d.joined.length)return 'play';
  if(s.phase==='play'){
   if(d.groups.some(g=>g.generation==='running'&&now-Date.parse(g.started_at)>AI_STALE_MS))return 'stale-ai';
-  const running=d.groups.some(g=>g.generation==='running');
-  const allDone=d.groups.length>0&&d.groups.every(g=>g.done.length>=MISSIONS.length);
-  return !running&&(allDone||(s.deadline&&now>Date.parse(s.deadline)+CLOSE_GRACE_MS))?'vote':null;
+  return null; // no clock or automatic closure: allow photo selection until teams finish
  }
  if(s.phase==='reveal')return 'vote';
  if(s.phase==='vote'){
   const voters=d.expected.length?d.expected.map(r=>d.joined.find(p=>p.name===r.name)):d.joined;
   const canVote=p=>d.groups.some(g=>votable(g)&&g.number!==p.number);
   const everyone=voters.length>0&&voters.every(p=>p&&(p.voted_for!=null||!canVote(p)));
-  return late||everyone||!d.groups.some(votable)?'results':null;
+  return everyone||!d.groups.some(votable)?'results':null;
  }
  if(s.phase==='results'&&s.tiebreak?.status==='open'){
   const eligible=tiePlayers(d,s.tiebreak).filter(p=>s.tiebreak.targets.includes(p.number));
@@ -163,7 +159,7 @@ function nextStep(d,now=Date.now()){
 }
 async function toVote(c,m,d){
  for(const g of d.groups)if(g.has_photo&&g.shared&&!g.has_result)await useOriginal(c,m,g.number,'ready');
- await setPhase(c,m,'vote',VOTE_MINUTES);
+ await setPhase(c,m,'vote');
 }
 async function toResults(c,m,d){await saveTie(c,m,startTie(scoreRows(d)));await setPhase(c,m,'results')}
 async function advance(m){
@@ -172,6 +168,7 @@ async function advance(m){
    const d=await load(c,m,await getState(c,m,true)),step=nextStep(d);
    if(!step)return;
    if(step==='publish')await publishPlan(c,m,d);
+   if(step==='play')await setPhase(c,m,'play');
    if(step==='stale-ai')for(const g of d.groups)if(g.generation==='running'&&Date.now()-Date.parse(g.started_at)>AI_STALE_MS)await useOriginal(c,m,g.number,'failed');
    if(step==='vote')await toVote(c,m,d);
    if(step==='results')await toResults(c,m,d);
@@ -188,7 +185,7 @@ async function snapshot(c,d,b,m,admin){
  const comments=member?(await c.query('SELECT c.id,c.number,c.body,p.name,c.person_id FROM jw_fourcut_comment c JOIN jw_person p ON p.id=c.person_id JOIN jw_group g ON g.mode=c.mode AND g.number=c.number WHERE c.mode=$1 AND (g.fourcut_shared OR $2::boolean) ORDER BY c.created_at DESC LIMIT 600',[m,admin])).rows:[];
  const teams=d.groups.map(g=>{
   const own=me?.number===g.number,mine=admin||own,like=likes.find(l=>l.number===g.number);
-  const t={number:g.number,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,count:g.members.length,
+  const t={number:g.number,revision:g.revision,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,count:g.members.length,
    connected:g.members.filter(x=>x.connected).length,votes:admin||results?g.votes:null,kind:mine||shownPhotos?g.result_kind:null,
    publicPhoto:shownPhotos&&votable(g),downloadAllowed:shownPhotos&&votable(g)&&g.download_allowed};
   if(member)t.members=g.members;
@@ -200,11 +197,11 @@ async function snapshot(c,d,b,m,admin){
  const tie=safeTie(s.tiebreak,tiePlayers(d,s.tiebreak),me);
  const lead=m==='field'?isLead(d,me):me?.number!=null;
  const voters=d.joined.filter(p=>p.number!=null&&d.groups.some(g=>votable(g)&&g.number!==p.number));
- const out={ok:true,mode:m,phase:s.phase,deadline:s.deadline,announcement:s.announcement,count:d.joined.length,expectedCount:d.expected.length,
+ const out={ok:true,mode:m,phase:s.phase,deadline:null,announcement:s.announcement,count:d.joined.length,expectedCount:d.expected.length,
   teams:rank(teams,admin||results,results?s.tiebreak?.rounds||[]:[]),voteCount:d.people.filter(p=>p.voted_for!=null).length,voterCount:voters.length,
   me:me?{name:me.name,number:me.number,votedFor:me.voted_for,lead}:null,tiebreak:tie,
   canTieStart:!!tie&&['waiting','between'].includes(tie.status)&&!!me&&tie.eligible&&lead,
-  canCloseVote:s.phase==='vote'&&lead&&voters.every(p=>p.voted_for!=null),serverTime:new Date().toISOString()};
+  canFinish:lead&&canFinish(d),apiReady:m==='field'&&aiReady(),canCloseVote:s.phase==='vote'&&lead&&voters.every(p=>p.voted_for!=null),serverTime:new Date().toISOString()};
  if(!me&&!admin)out.names=d.expected.map(r=>({name:r.name,joined:d.joined.some(p=>p.name===r.name)}));
  if(admin)Object.assign(out,{apiReady:aiReady(),roster:d.roster.map(r=>({...r,connected:d.joined.some(p=>p.name===r.name)})),joinedNames:d.joined.map(p=>({name:p.name,number:p.number}))});
  return out;
@@ -213,12 +210,13 @@ async function snapshot(c,d,b,m,admin){
 // ---------- AI image ----------
 async function generate(photo,theme){
  const form=new FormData();
- form.set('model',process.env.JADE_IMAGE_MODEL||'gpt-image-2.6-flare');
+ form.set('model',process.env.JADE_IMAGE_MODEL||'gpt-image-1');
  form.set('image',new Blob([Buffer.from(photo.slice(23),'base64')],{type:'image/jpeg'}),'team.jpg');
  form.set('prompt','Edit the uploaded consensual adult group photograph into an amusing, realistic team adventure poster. Preserve the number, faces, approximate age, arrangement and expressions of all visible people; do not add or remove group members, do not sexualize, demean, or alter anyone’s identity. Keep every face visible. '+themes[theme%themes.length][2]+' No text, no captions, no logos.');
  form.set('quality','medium');form.set('output_format','jpeg');form.set('output_compression','65');form.set('n','1');
  const r=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{Authorization:'Bearer '+process.env.JADE_IMAGE_API_KEY},body:form,signal:AbortSignal.timeout(240000)});
  if(!r.ok)throw Error('provider '+r.status);
+ if(!r.ok)throw Error('Image API returned '+r.status);
  const data=await r.json();return jpeg('data:image/jpeg;base64,'+data.data?.[0]?.b64_json,3500000);
 }
 
@@ -260,18 +258,23 @@ const participant={
  async mission(b,m){
   let ai=false;
   await tx(async c=>{
-   const s=await getState(c,m,true);if(s.phase!=='play')throw error(409,s.phase==='drawn'?'아직 미션이 시작되지 않았습니다.':'미션 시간이 종료되었습니다.');
+   const s=await getState(c,m,true);if(s.phase!=='play')throw error(409,s.phase==='drawn'?'아직 미션이 시작되지 않았습니다.':'사진 투표가 시작되어 미션이 마감되었습니다.');
    const p=await getPerson(c,b,m);if(!p.number||!MISSIONS.includes(b.mission))throw error(400,'미션을 확인해 주세요.');
-   const n=p.number,g=await getGroup(c,m,n);if(g.done.includes(b.mission))throw error(409,'우리 조가 이미 완료한 미션입니다.');
+   const n=p.number,g=await getGroup(c,m,n),already=g.done.includes(b.mission),replace=already&&b.replace===true&&['fourcut','photo'].includes(b.mission)&&b.skip!==true;
+   if(already&&!replace)throw error(409,'우리 조가 이미 완료한 미션입니다.');
+   if(replace&&String(b.revision)!==g.revision)throw error(409,'다른 조원이 사진을 변경했습니다. 새로고침 후 다시 시도해 주세요.');
+   if(replace&&b.mission==='photo'&&g.generation==='running')throw error(409,'AI 사진 처리 중입니다. 잠시 기다려 주세요.');
    const guard="WHERE mode=$1 AND number=$2 AND NOT ($3::text=ANY(done))";
    let r;
    if(b.mission==='fourcut'){
     if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
-    r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text),fourcut_photo=$4,fourcut_shared=$5 '+guard,[m,n,'fourcut',jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
+    if(replace){r=await c.query('UPDATE jw_group SET fourcut_photo=$3,fourcut_shared=$4 WHERE mode=$1 AND number=$2',[m,n,jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
+     for(const t of ['like','comment'])await c.query(`DELETE FROM jw_fourcut_${t} WHERE mode=$1 AND number=$2`,[m,n]);
+    }else r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text),fourcut_photo=$4,fourcut_shared=$5 '+guard,[m,n,'fourcut',jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
    }else if(b.mission==='photo'&&b.skip!==true){
     if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
-    const shared=b.shared===true;ai=shared&&b.aiConsent===true&&m==='field'&&aiReady();
-    r=await c.query("UPDATE jw_group SET done=array_append(done,$3::text),photo=$4,shared=$5,ai_consent=$6,team_share=true,download_allowed=$5,generation=$7,started_at=now(),result=NULL,result_kind=NULL,approved=false "+guard,[m,n,'photo',jpeg(b.jpeg,PHOTO_MAX),shared,shared&&b.aiConsent===true,ai?'running':'none']);   // reserve the AI slot now so that the vote cannot open before the request arrives
+    const shared=b.shared===true;ai=shared&&b.aiConsent===true&&m==='field'&&aiReady()&&g.attempts<2;
+    if(replace){r=await c.query("UPDATE jw_group SET photo=$3,shared=$4,ai_consent=$5,team_share=true,download_allowed=$4,generation=$6,started_at=now(),result=NULL,result_kind=NULL,approved=false WHERE mode=$1 AND number=$2",[m,n,jpeg(b.jpeg,PHOTO_MAX),shared,shared&&b.aiConsent===true,ai&&g.attempts===0?'running':'none']);}else r=await c.query("UPDATE jw_group SET done=array_append(done,$3::text),photo=$4,shared=$5,ai_consent=$6,team_share=true,download_allowed=$5,generation=$7,started_at=now(),result=NULL,result_kind=NULL,approved=false "+guard,[m,n,'photo',jpeg(b.jpeg,PHOTO_MAX),shared,shared&&b.aiConsent===true,ai?'running':'none']);   // reserve the AI slot now so that the vote cannot open before the request arrives
     if(r.rowCount&&shared&&!ai)await useOriginal(c,m,n,'ready');
    }else r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text) '+guard,[m,n,b.mission]);
    if(!r.rowCount)throw error(409,'우리 조가 이미 완료한 미션입니다.');
@@ -281,7 +284,7 @@ const participant={
  async generate(b,m){
   const job=await tx(async c=>{
    const s=await getState(c,m,true),p=await getPerson(c,b,m);
-   if(s.phase!=='play')throw error(409,'미션 시간이 종료되었습니다.');
+   if(s.phase!=='play')throw error(409,'사진 투표가 시작되어 미션이 마감되었습니다.');
    if(m!=='field')throw error(400,'연습에서는 원본 사진을 사용합니다.');
    if(!aiReady())throw error(503,'AI 사진을 사용할 수 없어 원본 사진으로 진행합니다.');
    const g=await getGroup(c,m,p.number);
@@ -303,7 +306,7 @@ const participant={
  },
  async 'photo-original'(b,m){
   await tx(async c=>{
-   const s=await getState(c,m,true),p=await getPerson(c,b,m);if(s.phase!=='play')throw error(409,'미션 시간이 종료되어 바꿀 수 없습니다.');
+   const s=await getState(c,m,true),p=await getPerson(c,b,m);if(s.phase!=='play')throw error(409,'사진 투표가 시작되어 바꿀 수 없습니다.');
    const g=await getGroup(c,m,p.number);if(!g.has_photo||!g.shared)throw error(400,'공개할 사진이 없습니다.');
    await useOriginal(c,m,p.number,'ready');
   });
@@ -372,17 +375,17 @@ const progress={
   const people=shuffle([...d.joined]),count=Math.min(TEAM_COUNT,Math.max(2,Math.round(people.length/5)));
   await ensureGroups(c,m,Array.from({length:count},(_,i)=>i+1));
   for(const [i,p] of people.entries())await c.query('UPDATE jw_person SET number=$2 WHERE id=$1',[p.id,i%count+1]);
-  await setPhase(c,m,'drawn');
+  await setPhase(c,m,'play');
  },
- async start(b,m,d,c,who){
+ async start(b,m,d,c,who){ // compatibility for older cached clients
+  if(d.s.phase==='play')return;
   if(d.s.phase!=='drawn')throw error(409,'이미 미션이 시작되었습니다.');
-  const waiting=d.groups.filter(g=>!g.members.some(x=>x.connected)).map(g=>g.number+'조');
-  if(!who.admin&&waiting.length)throw error(409,waiting.join(', ')+'에서 한 분 이상 접속하면 시작할 수 있습니다.');
-  await setPhase(c,m,'play',minutesOf(b.minutes,DEFAULT_MINUTES));
+  await setPhase(c,m,'play');
  },
- async extend(b,m,d,c){
-  if(!['play','vote'].includes(d.s.phase))throw error(409,'지금은 시간을 늘릴 수 없습니다.');
-  await c.query("UPDATE jw_event SET deadline=GREATEST(COALESCE(deadline,now()),now())+interval '10 minutes',updated_at=now() WHERE mode=$1",[m]);
+ async extend(){throw error(409,'이번 행사는 시간 제한 없이 진행합니다.')},
+ async 'finish-missions'(b,m,d,c,who){
+  if(!canFinish(d))throw error(409,'참여 중인 모든 조의 네 미션과 사진 처리가 완료되었는지 확인해 주세요.');
+  await toVote(c,m,d);
  },
  async 'close-vote'(b,m,d,c,who){
   if(d.s.phase!=='vote')throw error(409,'지금은 투표 시간이 아닙니다.');
@@ -430,7 +433,7 @@ const operator={
   if(prev==='play'&&d.groups.every(g=>g.done.length>=MISSIONS.length))throw error(409,'모든 조가 미션을 마쳤습니다. 다시 할 미션을 먼저 초기화해 주세요.');
   if(d.s.phase==='results')await saveTie(c,m,null);
   // Everything already submitted stays; the restored phase gets fresh time so that it does not close again at once.
-  await setPhase(c,m,prev,prev==='drawn'?null:10);
+  await setPhase(c,m,prev);
  },
  async announce(b,m,d,c){await c.query('UPDATE jw_event SET announcement=$2,updated_at=now() WHERE mode=$1',[m,typeof b.message==='string'?b.message.trim().slice(0,180):''])},
  async 'photo-hide'(b,m,d,c){

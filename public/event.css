@@ -149,3 +149,6 @@ table{width:100%;border-collapse:collapse;font-size:16px}th,td{padding:8px 4px;b
 
 /* AI scene camera: preview and JPEG both retain the camera’s real left/right orientation. */
 .ai-camera{max-height:calc(100dvh - 12px);overflow:auto}.ai-camera video{display:block;width:100%;max-height:45vh;object-fit:contain;aspect-ratio:4/3;background:#20242a;border-radius:12px;transform:none}.ai-camera [role=status]{margin-bottom:10px;font-size:15px}
+
+/* Readable honorifics on the participant name grid, including narrow phones. */
+@media(max-width:440px){.names{grid-template-columns:repeat(2,minmax(0,1fr))}.name{font-size:17px;overflow-wrap:anywhere}}

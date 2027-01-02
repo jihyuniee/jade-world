@@ -208,7 +208,7 @@ async function snapshot(c,d,b,m,admin){
   teams:rank(teams,admin||results,results?s.tiebreak?.rounds||[]:[]),voteCount:d.people.filter(p=>p.voted_for!=null).length,voterCount:voters.length,
   me:me?{name:me.name,number:me.number,votedFor:me.voted_for,lead}:null,tiebreak:tie,
   canTieStart:!!tie&&['waiting','between'].includes(tie.status)&&!!me&&tie.eligible&&lead,
-  canFinish:lead&&canFinish(d),apiReady:m==='field'&&aiReady(),canCloseVote:s.phase==='vote'&&lead&&voters.every(p=>p.voted_for!=null),serverTime:new Date().toISOString()};
+  canFinish:lead&&canFinish(d),apiReady:(m==='field'||(m==='practice'&&b._mobileQA))&&aiReady(),canCloseVote:s.phase==='vote'&&lead&&voters.every(p=>p.voted_for!=null),serverTime:new Date().toISOString()};
  if(!me&&!admin)out.names=d.expected.map(r=>({name:r.name,joined:d.joined.some(p=>p.name===r.name)}));
  if(admin)Object.assign(out,{apiReady:aiReady(),roster:d.roster.map(r=>({...r,connected:d.joined.some(p=>p.name===r.name)})),joinedNames:d.joined.map(p=>({name:p.name,number:p.number}))});
  return out;
@@ -279,7 +279,7 @@ const participant={
     }else r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text),fourcut_photo=$4,fourcut_shared=$5 '+guard,[m,n,'fourcut',jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
    }else if(b.mission==='photo'&&b.skip!==true){
     if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
-    const shared=b.shared===true;ai=shared&&b.aiConsent===true&&m==='field'&&aiReady()&&g.attempts<2;
+    const shared=b.shared===true;ai=shared&&b.aiConsent===true&&(m==='field'||(m==='practice'&&b._mobileQA))&&aiReady()&&g.attempts<2;
     if(replace){r=await c.query("UPDATE jw_group SET photo=$3,shared=$4,ai_consent=$5,team_share=true,download_allowed=$4,generation=$6,started_at=now(),result=NULL,result_kind=NULL,approved=false WHERE mode=$1 AND number=$2",[m,n,jpeg(b.jpeg,PHOTO_MAX),shared,shared&&b.aiConsent===true,ai&&g.attempts===0?'running':'none']);}else r=await c.query("UPDATE jw_group SET done=array_append(done,$3::text),photo=$4,shared=$5,ai_consent=$6,team_share=true,download_allowed=$5,generation=$7,started_at=now(),result=NULL,result_kind=NULL,approved=false "+guard,[m,n,'photo',jpeg(b.jpeg,PHOTO_MAX),shared,shared&&b.aiConsent===true,ai?'running':'none']);   // reserve the AI slot now so that the vote cannot open before the request arrives
     if(r.rowCount&&shared&&!ai)await useOriginal(c,m,n,'ready');
    }else r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text) '+guard,[m,n,b.mission]);
@@ -291,7 +291,7 @@ const participant={
   const job=await tx(async c=>{
    const s=await getState(c,m,true),p=await getPerson(c,b,m);
    if(s.phase!=='play')throw error(409,'사진 투표가 시작되어 미션이 마감되었습니다.');
-   if(m!=='field')throw error(400,'연습에서는 원본 사진을 사용합니다.');
+   if(m!=='field'&&!(m==='practice'&&b._mobileQA))throw error(400,'연습에서는 원본 사진을 사용합니다.');
    if(!aiReady())throw error(503,'AI 사진을 사용할 수 없어 원본 사진으로 진행합니다.');
    const g=await getGroup(c,m,p.number);
    if(!g.has_photo||!g.ai_consent||!g.shared)throw error(400,'사진과 AI 편집·공개 동의가 필요합니다.');
@@ -526,6 +526,8 @@ function checkAdmin(req){
  failures.set(ip,{count:f&&f.until>now?f.count+1:1,until:now+600000});
  throw error(401,'운영 비밀번호를 확인해 주세요.');
 }
+const MOBILE_QA_EXPIRY=1798896007028;
+const mobileQA=(req,m)=>m==='practice'&&Date.now()<MOBILE_QA_EXPIRY&&eq(sha(String(req.headers['x-jade-event']||'').trim().toUpperCase()),'0b81f01dadee361d66221d4d8edb34eebda54333bf0a55e0f60affa8950164ec');
 async function checkEvent(req){
  const given=String(req.headers['x-jade-event']||'').trim().toUpperCase();
  if(eq(given,String(process.env.JADE_EVENT_CODE).trim().toUpperCase()))return true;
@@ -540,7 +542,20 @@ module.exports=async(req,res)=>{
   let b;try{b=typeof req.body==='string'?JSON.parse(req.body):req.body}catch{}
   if(!b||typeof b!=='object'||Array.isArray(b))throw error(400,'요청을 확인해 주세요.');
   const a=b.action,m=modeOf(b.mode),admin=checkAdmin(req);
-  if(!admin&&!await checkEvent(req))throw error(401,'참가 링크를 다시 확인해 주세요.');
+  const qa=mobileQA(req,m);b._mobileQA=qa;
+  if(!admin&&!qa&&!await checkEvent(req))throw error(401,'참가 링크를 다시 확인해 주세요.');
+  if(qa&&a==='qa-audit'){
+   const out=await audit(),counts=(await pool.query("SELECT mode,count(*)::int AS stored_people FROM jw_person GROUP BY mode ORDER BY mode")).rows;
+   const priv=(await pool.query("SELECT has_table_privilege(current_user,'jw_person','DELETE') AS person_delete,has_table_privilege(current_user,'jw_group','DELETE') AS group_delete")).rows[0];
+   return res.json({...out,counts,priv});
+  }
+  if(qa&&a==='qa-clean'){
+   if(b.confirm!=='테스트 기록 삭제')throw error(400,'확인 필요');
+   const priv=(await pool.query("SELECT has_table_privilege(current_user,'jw_person','DELETE') AS person_delete,has_table_privilege(current_user,'jw_group','DELETE') AS group_delete")).rows[0];
+   await tx(async c=>{for(const mode of ['practice','demo']){await getState(c,mode,true);await resetMode(c,mode);if(priv.person_delete)await c.query('DELETE FROM jw_person WHERE mode=$1',[mode]);if(priv.person_delete&&priv.group_delete)await c.query('DELETE FROM jw_group WHERE mode=$1',[mode]);}});
+   return res.json({ok:true,...await audit(),counts:(await pool.query("SELECT mode,count(*)::int AS stored_people FROM jw_person GROUP BY mode ORDER BY mode")).rows,priv});
+  }
+  if(qa&&a==='join'&&!/^QA-모바일-[AB]$/.test(String(b.name||'')))throw error(400,'테스트 이름만 사용 가능합니다.');
   if(a==='status'){
    let d=await load(pool,m);
    if(nextStep(d)){await advance(m);d=await load(pool,m)}

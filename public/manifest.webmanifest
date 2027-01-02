@@ -1,14 +1,11 @@
 {
-  "id": "/",
-  "name": "JADE WORLD · 정원 속 미션 탐험",
-  "short_name": "JADE WORLD",
+  "name": "제이드가든의 겨울 산책",
+  "short_name": "겨울 산책",
   "lang": "ko",
-  "description": "제이드가든 팀 미션 게임",
-  "start_url": "/",
-  "scope": "/",
+  "description": "한영외고 교직원 연수 팀 미션",
   "display": "standalone",
-  "background_color": "#f2f6f2",
-  "theme_color": "#174f3d",
+  "background_color": "#f7f3e9",
+  "theme_color": "#1f3d31",
   "icons": [
     {"src": "/jade-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
     {"src": "/jade-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}

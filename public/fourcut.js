@@ -1,67 +1,240 @@
-/* Adapted from the supplied fourcut-new HTML: canvas cover/crop, 5-second captures,
-   optional frame-by-frame silent recording, and native share/download. */
 'use strict';
+// 인생네컷 사진관: choose a frame → four shots → finished strip. Everything is composed on the phone.
 window.JadeFourcut=(()=>{
- const concepts=['우리는 한 팀 · 모두 같은 포즈','제이드가든의 모델 · 유럽 여행 화보','교무실에서는 볼 수 없는 모습 · 재미있는 표정','2027년 우리의 다짐 · 자유로운 포즈'];
- const frames=[
-  {name:'한영 블루 클래식',w:600,h:1800,slots:[0,1,2,3].map(i=>[34,100+i*408,532,385]),bg:'#142e52',ink:'#f5e2b3'},
-  {name:'한영의 겨울 정원',w:960,h:1280,slots:[0,1,2,3].map(i=>[36+(i%2)*452,105+Math.floor(i/2)*510,436,485]),bg:'#f5efe1',ink:'#274e41'}
+ const CONCEPTS=[
+  ['우리는 한 팀','모두 같은 포즈를 맞춰 보세요'],
+  ['제이드가든의 모델','유럽 여행 화보처럼 우아하게'],
+  ['교무실에서는 볼 수 없는 모습','가장 재미있는 표정으로'],
+  ['2027년 우리의 다짐','마음껏 자유로운 포즈로']
  ];
- function cover(g,img,w,h,[X,Y,W,H],mirror=false){
-  const k=Math.max(W/w,H/h),sw=W/k,sh=H/k;
-  g.save();if(mirror){g.translate(2*X+W,0);g.scale(-1,1)}
-  g.drawImage(img,(w-sw)/2,(h-sh)/2,sw,sh,X,Y,W,H);g.restore();
- }
- function paint(c,k,team,shots){
-  const f=frames[k],g=c.getContext('2d');if(c.width!==f.w||c.height!==f.h){c.width=f.w;c.height=f.h}
-  g.fillStyle=f.bg;g.fillRect(0,0,f.w,f.h);g.strokeStyle=f.ink;g.lineWidth=2;g.strokeRect(13,13,f.w-26,f.h-26);
-  g.textAlign='center';g.textBaseline='middle';g.fillStyle=f.ink;g.font='bold 28px Georgia, serif';g.fillText('HANYOUNG FOREIGN LANGUAGE HIGH SCHOOL',f.w/2,36,f.w-56);g.font='bold 24px system-ui';g.fillText('한영외고  ·  JADE GARDEN',f.w/2,68);
-  f.slots.forEach((s,i)=>{g.fillStyle=k===0?'#48617f':'#dfe5d4';g.fillRect(...s);if(shots[i]){const a=shots[i];cover(g,a,a.width,a.height,s)}else{g.fillStyle=f.ink;g.font='bold 64px system-ui';g.fillText(String(i+1).padStart(2,'0'),s[0]+s[2]/2,s[1]+s[3]/2)}});
-  g.fillStyle=f.ink;g.font='italic 30px Georgia, serif';g.fillText(k===0?'HANYOUNG · Our Winter Story':'Winter Memories · 한영외고',f.w/2,f.h-57);g.font='bold 20px system-ui';g.fillText('2027 교직원 연수 · TEAM '+String(team).padStart(2,'0'),f.w/2,f.h-28);
- }
+ const FRAMES=[
+  {id:'blue',name:'한영 블루 클래식',note:'네이비와 골드의 세로 스트립',w:900,h:2700,slots:[0,1,2,3].map(i=>[66,262+i*538,768,508])},
+  {id:'garden',name:'한영의 겨울 정원',note:'온실 창문을 닮은 네 개의 창',w:1440,h:1660,slots:[0,1,2,3].map(i=>[88+(i%2)*648,236+Math.floor(i/2)*606,616,570])}
+ ];
+ const SECONDS=5,CLIP_FPS=8,CLIP_SECONDS=3;
+ const NAVY='#16294d',GOLD='#c9a866',IVORY='#f8f3e6',GREEN='#24473a';
  const delay=ms=>new Promise(r=>setTimeout(r,ms));
- function snapshot(img,w,h,mirror=false,max=1280){const c=document.createElement('canvas'),scale=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*scale);c.height=Math.round(h*scale);cover(c.getContext('2d'),img,w,h,[0,0,c.width,c.height],mirror);return c}
- async function save(blob,name){
-  const f=new File([blob],name,{type:blob.type});
-  if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
-  const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.rel='noopener';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+ const fontsReady=()=>document.fonts?Promise.all([document.fonts.load('700 40px "Gowun Batang"','한영'),document.fonts.load('600 40px "Cormorant Garamond"','H'),document.fonts.load('italic 600 40px "Cormorant Garamond"','H')]).catch(()=>{}):Promise.resolve();
+
+ // ---------- drawing ----------
+ function cover(g,img,w,h,[x,y,W,H],mirror=false){
+  const k=Math.max(W/w,H/h),sw=W/k,sh=H/k;
+  g.save();if(mirror){g.translate(2*x+W,0);g.scale(-1,1)}
+  g.drawImage(img,(w-sw)/2,(h-sh)/2,sw,sh,x,y,W,H);g.restore();
  }
- function jpeg(c){let d=c.toDataURL('image/jpeg',.84);if(d.length>1200000)d=c.toDataURL('image/jpeg',.65);if(d.length>1200000)d=c.toDataURL('image/jpeg',.45);if(d.length>1200000)throw Error('사진 크기가 너무 큽니다.');return d}
- function open(team,onSubmit,{preview=false}={}){
-  if(document.querySelector('#fourcut-booth'))return;
-  const d=document.createElement('dialog');d.id='fourcut-booth';d.className='fourcut-booth';
-  d.innerHTML='<div class="fc-head"><div><b>우리 조의 인생네컷</b><small> · '+Number(team)+'조</small></div><button class="outline compact" type="button" data-close>닫기</button></div><div class="fc-layout"><div><div class="fc-frames"></div><canvas class="fc-canvas" aria-label="완성 네컷 미리보기"></canvas></div><div class="fc-controls"><ol class="fc-concepts">'+concepts.map(c=>'<li>'+c+'</li>').join('')+'</ol><p class="fc-status" role="status">프레임을 고르고 카메라를 켜거나 앨범 사진 네 장을 선택하세요.</p><video autoplay muted playsinline hidden></video><div class="fc-buttons"><button type="button" data-camera>카메라 켜기</button><button type="button" data-flip class="outline" hidden>카메라 전환</button><button type="button" data-shoot hidden>1번째 컷 찍기</button><label class="upload" data-pick>앨범 사진 4장 선택<input type="file" multiple accept="image/*" data-album></label><label class="upload" data-native-label>기본 카메라로 1컷씩 찍기<input type="file" accept="image/*" capture="environment" data-native></label></div><label class="check fc-video"><input type="checkbox" data-record>촬영 동영상도 만들기 (선택 · 기기에만 저장)</label><div class="fc-result" hidden><button type="button" data-save-photo class="outline">사진 저장</button><button type="button" data-save-video class="outline" hidden>동영상 저장</button><button type="button" data-reset class="outline">다시 찍기</button><label class="check"><input type="checkbox" data-consent>모든 조원이 촬영 사진의 서버 저장 및 우리 조·MC 열람과 저장에 동의합니다.</label><label class="check"><input type="checkbox" data-shared>모든 조원이 행사 참가자 전체의 열람·저장 및 좋아요·댓글에 동의합니다. (선택)</label><button type="button" data-submit>우리 조 네컷 제출 · +100점</button></div></div></div>';
-  document.body.append(d);if(preview){const b=document.createElement('button');b.type='button';b.className='outline';b.dataset.sample='';b.textContent='체험용 이미지 4장 넣기';d.querySelector('.fc-buttons').append(b)}
-  const $=q=>d.querySelector(q),c=$('canvas'),v=$('video'),say=t=>$('.fc-status').textContent=t,btn=q=>$('[data-'+q+']');
-  let k=0,shots=[],clips=[],stream=null,facing='user',busy=false,run=0,movie=null,recording=null,photoBlob=null;
-  function stop(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;v.srcObject=null;v.hidden=true}
-  function draw(){paint(c,k,team,shots);if(shots.length===4){const data=c.toDataURL('image/jpeg',.9);photoBlob=new Blob([Uint8Array.from(atob(data.split(',')[1]),x=>x.charCodeAt(0))],{type:'image/jpeg'});}else photoBlob=null;}
-  function close(){run++;stop();if(recording&&recording.state!=='inactive')recording.stop();d.remove()}
-  d.addEventListener('cancel',e=>{e.preventDefault();close()});btn('close').onclick=close;
-  frames.forEach((f,i)=>{const b=document.createElement('button'),o=document.createElement('canvas');paint(o,i,team,[]);b.type='button';b.className='outline';b.append(o,document.createTextNode(f.name));b.onclick=()=>{k=i;draw();mark()};$('.fc-frames').append(b)});
-  function mark(){[...$('.fc-frames').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===k)))}
-  function sync(){const done=shots.length===4;btn('camera').hidden=done||!!stream;btn('flip').hidden=done||!stream;btn('shoot').hidden=done||!stream;btn('shoot').disabled=busy;btn('flip').disabled=busy;btn('camera').disabled=busy;btn('pick').hidden=done||busy||shots.length>0;btn('native-label').hidden=done||busy||!!stream;if(btn('sample'))btn('sample').hidden=done||busy||shots.length>0;d.classList.toggle('fc-complete',done);btn('record').disabled=busy||shots.length>0;$('.fc-result').hidden=!done;btn('shoot').textContent=(shots.length+1)+'번째 컷 찍기';btn('save-video').hidden=!movie;[...$('.fc-frames').children].forEach(b=>b.disabled=busy||shots.length>0);$('.fc-concepts').querySelectorAll('li').forEach((el,i)=>el.classList.toggle('fc-current',i===shots.length));}
-  function reset(){run++;stop();shots=[];clips=[];movie=null;busy=false;btn('consent').checked=false;btn('shared').checked=false;draw();sync();say('프레임을 골라 새로운 사진을 찍어 주세요.')}
-  async function start(){const id=++run;stop();busy=true;sync();try{if(!navigator.mediaDevices?.getUserMedia)throw Error();const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280}},audio:false});if(id!==run){s.getTracks().forEach(t=>t.stop());return}stream=s;v.srcObject=s;v.hidden=false;v.style.transform=facing==='user'?'scaleX(-1)':'';await v.play();say(concepts[shots.length]+' · 준비되면 촬영하세요.')}catch(e){if(id===run){stop();say('카메라 권한을 허용하거나 앨범에서 사진 네 장을 선택하세요.')}}finally{if(id===run){busy=false;sync()}}}
-  btn('camera').onclick=start;btn('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
-  function canVideo(){return !!(window.MediaRecorder&&c.captureStream&&['video/mp4','video/webm'].some(t=>MediaRecorder.isTypeSupported(t)))}
-  if(!canVideo()){$('.fc-video').hidden=true}
-  async function makeMovie(id){
-   if(!canVideo()||!btn('record').checked||clips.length!==4)return;
-   const out=document.createElement('canvas'),parts=[],type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));paint(out,k,team,shots);
-   try{const media=out.captureStream(15);const rec=new MediaRecorder(media,{mimeType:type,videoBitsPerSecond:2000000});recording=rec;const done=new Promise(resolve=>{rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};rec.onstop=()=>resolve(new Blob(parts,{type}));rec.onerror=()=>resolve(null)});
-    try{rec.start();say('동영상 만드는 중… 사진은 잠시 후 제출할 수 있어요.');for(let n=0;n<25&&id===run;n++){paint(out,k,team,clips.map((clip,i)=>clip[n%clip.length]||shots[i]));await delay(100)}if(rec.state!=='inactive')rec.stop();const b=await Promise.race([done,delay(3000).then(()=>null)]);if(id===run&&b?.size)movie=b;}finally{media.getTracks().forEach(t=>t.stop());recording=null}
+ function spaced(g,text,x,y,gap){   // letter-spacing that also works in older Safari
+  const widths=[...text].map(c=>g.measureText(c).width),total=widths.reduce((a,b)=>a+b,0)+gap*(text.length-1);
+  g.save();g.textAlign='left';let at=x-total/2;[...text].forEach((c,i)=>{g.fillText(c,at,y);at+=widths[i]+gap});g.restore();return total;
+ }
+ function leaf(g,x,y,len,angle,color){
+  g.save();g.translate(x,y);g.rotate(angle);g.fillStyle=color;g.beginPath();g.moveTo(0,0);g.quadraticCurveTo(len*.45,-len*.3,len,0);g.quadraticCurveTo(len*.45,len*.3,0,0);g.fill();g.restore();
+ }
+ function sprig(g,x,y,size,angle,{leafColor,stem,berry}){
+  g.save();g.translate(x,y);g.rotate(angle);g.strokeStyle=stem;g.lineWidth=size*.014;g.beginPath();g.moveTo(0,0);g.quadraticCurveTo(size*.5,-size*.12,size,0);g.stroke();
+  for(let i=1;i<=7;i++){const t=i/7.4,px=size*t,py=-size*.24*t*(1-t),l=size*(.26-.012*i);leaf(g,px,py,l,-.75,leafColor);leaf(g,px,py,l,.75,leafColor)}
+  leaf(g,size,0,size*.16,0,leafColor);
+  if(berry)for(const [a,b] of [[.16,.1],[.24,.15],[.3,.07],[.52,-.16],[.6,-.11]]){g.fillStyle=berry;g.beginPath();g.arc(size*a,size*b,size*.03,0,7);g.fill()}
+  g.restore();
+ }
+ function wreath(g,x,y,r,color){
+  for(const side of [-1,1])for(let i=0;i<7;i++){const a=Math.PI/2+side*(.35+i*.33),px=x+Math.cos(a)*r,py=y+Math.sin(a)*r;leaf(g,px,py,r*.42,a+side*1.15,color);leaf(g,px,py,r*.34,a+side*2.1,color)}
+ }
+ function windowPath(g,[x,y,w,h]){   // gently arched top, like an orangery window; shallow enough not to cut heads
+  const rise=h*.1;g.beginPath();g.moveTo(x,y+h);g.lineTo(x,y+rise);g.quadraticCurveTo(x+w*.06,y,x+w*.3,y);g.lineTo(x+w*.7,y);g.quadraticCurveTo(x+w*.94,y,x+w,y+rise);g.lineTo(x+w,y+h);g.closePath();
+ }
+ const today=()=>{const d=new Date();return d.getFullYear()+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0')};
+ function empty(g,s,i,ink,bg){
+  g.fillStyle=bg;g.fill();g.fillStyle=ink;g.globalAlpha=.55;g.textAlign='center';g.textBaseline='middle';g.font='600 120px "Cormorant Garamond",Georgia,serif';g.fillText(String(i+1),s[0]+s[2]/2,s[1]+s[3]/2);g.globalAlpha=1;
+ }
+ function paintBlue(g,f,team,shots){
+  g.fillStyle=NAVY;g.fillRect(0,0,f.w,f.h);
+  g.strokeStyle=GOLD;g.lineWidth=3;g.strokeRect(26,26,f.w-52,f.h-52);g.lineWidth=1;g.globalAlpha=.7;g.strokeRect(36,36,f.w-72,f.h-72);g.globalAlpha=1;
+  g.textBaseline='middle';g.textAlign='center';g.fillStyle=GOLD;
+  wreath(g,f.w/2,96,34,GOLD);g.font='600 34px "Cormorant Garamond",Georgia,serif';g.fillText('H',f.w/2,97);
+  g.fillStyle=IVORY;g.font='600 62px "Cormorant Garamond",Georgia,serif';spaced(g,'HANYOUNG',f.w/2,172,16);
+  g.fillStyle=GOLD;g.font='600 23px "Cormorant Garamond",Georgia,serif';spaced(g,'FOREIGN LANGUAGE HIGH SCHOOL',f.w/2,222,6);
+  f.slots.forEach((s,i)=>{g.fillStyle=IVORY;g.fillRect(s[0]-8,s[1]-8,s[2]+16,s[3]+16);if(shots[i])cover(g,shots[i],shots[i].width,shots[i].height,s);else{g.beginPath();g.rect(...s);empty(g,s,i,IVORY,'#2c4270')}});
+  g.fillStyle=IVORY;g.font='italic 600 70px "Cormorant Garamond",Georgia,serif';g.fillText('Our Winter Story',f.w/2,2466);
+  g.strokeStyle=GOLD;g.lineWidth=2;g.beginPath();g.moveTo(f.w/2-60,2520);g.lineTo(f.w/2+60,2520);g.stroke();
+  g.font='700 34px "Gowun Batang",serif';g.fillText('한영외고 교직원 연수 · 제이드가든',f.w/2,2562,f.w-130);
+  g.fillStyle=GOLD;g.font='600 36px "Cormorant Garamond",Georgia,serif';spaced(g,'TEAM '+String(team).padStart(2,'0')+'  ·  '+today(),f.w/2,2618,4);
+ }
+ function paintGarden(g,f,team,shots){
+  g.fillStyle=IVORY;g.fillRect(0,0,f.w,f.h);
+  g.strokeStyle=GREEN;g.lineWidth=3;g.strokeRect(30,30,f.w-60,f.h-60);g.strokeStyle=GOLD;g.lineWidth=2;g.strokeRect(42,42,f.w-84,f.h-84);
+  g.textBaseline='middle';g.textAlign='center';g.fillStyle=GREEN;g.font='italic 600 104px "Cormorant Garamond",Georgia,serif';g.fillText('Winter Garden',f.w/2,118);
+  g.fillStyle='#8f6f35';g.font='600 29px "Cormorant Garamond",Georgia,serif';spaced(g,'HANYOUNG FOREIGN LANGUAGE HIGH SCHOOL',f.w/2,192,5);
+  f.slots.forEach((s,i)=>{
+   const m=10;g.fillStyle='#fffdf7';windowPath(g,[s[0]-m,s[1]-m,s[2]+2*m,s[3]+2*m]);g.fill();g.strokeStyle=GOLD;g.lineWidth=3;g.stroke();
+   g.save();windowPath(g,s);if(shots[i]){g.clip();cover(g,shots[i],shots[i].width,shots[i].height,s)}else empty(g,s,i,GREEN,'#dde5d6');g.restore();
+  });
+  const fir={leafColor:'#3f6a55',stem:'#2f5343',berry:'#a63a3a'},pale={leafColor:'#9db39f',stem:'#7f9a86'};
+  sprig(g,48,70,190,.35,pale);sprig(g,46,48,230,.12,fir);sprig(g,f.w-48,70,190,Math.PI-.35,pale);
+  g.save();g.translate(f.w,0);g.scale(-1,1);sprig(g,46,48,230,.12,fir);g.restore();
+  sprig(g,50,f.h-52,250,-.14,fir);g.save();g.translate(f.w,0);g.scale(-1,1);sprig(g,50,f.h-52,250,-.14,fir);g.restore();
+  g.fillStyle=GREEN;g.font='700 42px "Gowun Batang",serif';g.fillText('한영외고 교직원 연수 · 제이드가든',f.w/2,f.h-170+44,820);
+  g.fillStyle='#8f6f35';g.font='600 38px "Cormorant Garamond",Georgia,serif';spaced(g,'TEAM '+String(team).padStart(2,'0')+'  ·  '+today(),f.w/2,f.h-76,4);
+ }
+ function paint(c,k,team,shots,scale=1){
+  const f=FRAMES[k],w=Math.round(f.w*scale/2)*2,h=Math.round(f.h*scale/2)*2;if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  const g=c.getContext('2d');g.setTransform(w/f.w,0,0,h/f.h,0,0);(k===0?paintBlue:paintGarden)(g,f,team,shots);g.setTransform(1,0,0,1,0,0);
+ }
+ function grab(img,w,h,mirror,max){const c=document.createElement('canvas'),s=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*s);c.height=Math.round(h*s);cover(c.getContext('2d'),img,w,h,[0,0,c.width,c.height],mirror);return c}
+ async function readImage(src){const im=new Image();im.src=src;await im.decode();return im}
+ async function fromFile(file){
+  if(file.size>35*1024*1024)throw Error('size');
+  const u=URL.createObjectURL(file);try{const im=await readImage(u);return grab(im,im.naturalWidth,im.naturalHeight,false,1400)}finally{URL.revokeObjectURL(u)}
+ }
+ function forUpload(c){for(const q of [.88,.78,.66,.5]){const d=c.toDataURL('image/jpeg',q);if(d.length<=2300000)return d}throw Error('사진 크기가 너무 큽니다.')}
+ const videoType=()=>window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream?['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)):null;
+
+ const CAMERA_HELP={
+  NotAllowedError:'카메라 사용이 허용되지 않았습니다. 아래 ‘휴대폰 카메라’ 또는 ‘앨범’으로 계속할 수 있습니다.',
+  NotFoundError:'사용할 수 있는 카메라가 없습니다. 앨범 사진으로 만들어 보세요.',
+  NotReadableError:'다른 앱이 카메라를 쓰고 있습니다. 그 앱을 닫고 다시 켜 주세요.'
+ };
+
+ // ---------- booth ----------
+ function open({team,draftKey,sample=false,onSubmit}){
+  if(document.querySelector('.booth'))return;
+  const d=document.createElement('dialog');d.className='booth';d.setAttribute('aria-label','인생네컷 사진관');
+  d.innerHTML=`
+  <header class="booth-head"><div><small>PHOTO STUDIO</small><b>${Number(team)}조 인생네컷</b></div><button type="button" class="icon-btn" data-do="close" aria-label="사진관 닫기">✕</button></header>
+  <ol class="booth-steps" aria-hidden="true"><li>프레임</li><li>촬영</li><li>완성</li></ol>
+  <section data-step="0"><h2>프레임을 골라 주세요</h2><div class="frame-picks"></div><button type="button" class="btn full" data-do="to-shoot">이 프레임으로 촬영하기</button></section>
+  <section data-step="1">
+   <div class="concept"><span class="concept-no"></span><div><b></b><p></p></div></div>
+   <div class="finder"><video autoplay muted playsinline></video><div class="finder-off"><p>촬영할 준비가 되셨나요?</p><button type="button" class="btn gold" data-do="camera">카메라 켜기</button></div><div class="count" aria-live="assertive"></div><div class="flash"></div>
+    <button type="button" class="flip" data-do="flip" hidden>앞뒤 전환</button></div>
+   <button type="button" class="btn full shutter" data-do="shoot" hidden></button>
+   <div class="shots"></div><p class="hint" data-hint></p>
+   <p class="booth-msg" role="status"></p>
+   <div class="pair"><label class="btn line">휴대폰 카메라<input type="file" accept="image/*" capture="user" data-native></label><label class="btn line">앨범에서 선택<input type="file" accept="image/*" multiple data-album></label></div>
+   <label class="tick" data-video-opt><input type="checkbox" data-record><span>짧은 움직이는 영상도 만들기 <small>기기에만 저장</small></span></label>
+   ${sample?'<button type="button" class="btn line full" data-do="sample">체험용 사진으로 채우기</button>':''}
+   <button type="button" class="btn full" data-do="to-done" hidden>완성 사진 보기</button>
+  </section>
+  <section data-step="2"><h2>우리 조의 네컷이 완성됐어요</h2><div class="finished"><canvas aria-label="완성된 네컷 사진"></canvas></div>
+   <div class="frame-swap" role="group" aria-label="프레임 바꾸기"></div>
+   <div class="pair"><button type="button" class="btn line" data-do="save">사진 저장</button><button type="button" class="btn line" data-do="to-shoot">다시 찍기</button></div>
+   <button type="button" class="btn line full" data-do="save-video" hidden>영상 저장</button>
+   <div class="consent"><label class="tick"><input type="checkbox" data-consent><span>조원 모두 사진 저장과 우리 조 열람에 동의합니다. <small>필수</small></span></label>
+   <label class="tick"><input type="checkbox" data-shared><span>전체 갤러리에 공개해 함께 보고 저장하는 데 동의합니다. <small>선택</small></span></label></div>
+   <p class="booth-msg" role="status"></p><button type="button" class="btn gold full" data-do="submit">우리 조 사진으로 제출 · 100점</button></section>`;
+  document.body.append(d);
+  const $=q=>d.querySelector(q),btn=n=>$(`section:not([hidden]) [data-do="${n}"]`)||$(`[data-do="${n}"]`),video=$('video'),canvas=$('.finished canvas');
+  const say=t=>d.querySelectorAll('.booth-msg').forEach(e=>e.textContent=t||'');
+  let step=0,k=0,at=0,shots=[null,null,null,null],clips=[[],[],[],[]],stream=null,facing='user',busy=false,run=0,movie=null,movieFor='',closed=false;
+  const full=()=>shots.every(Boolean),filled=()=>shots.filter(Boolean).length;
+
+  // A phone may drop the page while its own camera app is open, so unfinished shots are kept for this tab.
+  function keep(){try{sessionStorage.setItem(draftKey,JSON.stringify({k,shots:shots.map(s=>s&&s.toDataURL('image/jpeg',.82))}))}catch{try{sessionStorage.removeItem(draftKey)}catch{}}}
+  function forget(){try{sessionStorage.removeItem(draftKey)}catch{}}
+  async function restore(){
+   try{const v=JSON.parse(sessionStorage.getItem(draftKey));if(!v?.shots?.some(Boolean))return;
+    const back=await Promise.all(v.shots.map(async s=>{if(!s)return null;const im=await readImage(s);return grab(im,im.naturalWidth,im.naturalHeight,false,1400)}));
+    if(closed||filled())return;k=v.k===1?1:0;shots=back;next();go(full()?2:1);say('이전에 찍던 사진을 이어서 불러왔습니다.');
    }catch{}
   }
-  btn('shoot').onclick=async()=>{if(busy||!v.videoWidth||shots.length>=4)return;const id=run;busy=true;sync();const clip=[];try{for(let n=5;n>0;n--){say(concepts[shots.length]+' · '+n+'초');for(let j=0;j<5;j++){if(id!==run)return;if(btn('record').checked&&v.videoWidth)clip.push(snapshot(v,v.videoWidth,v.videoHeight,facing==='user',280));await delay(200)}}if(id!==run)return;if(!v.videoWidth)throw Error('카메라 연결을 확인해 주세요.');shots.push(snapshot(v,v.videoWidth,v.videoHeight,facing==='user'));clips.push(clip);draw();if(shots.length===4){stop();await makeMovie(id)}if(id===run)say(shots.length===4?'완성! 저장하거나 조 대표 사진으로 제출하세요.':concepts[shots.length]+' · 준비되면 다음 컷을 찍으세요.')}catch(e){say(e.message||'사진 촬영에 실패했습니다.')}finally{if(id===run){busy=false;sync()}}};
-  $('[data-album]').onchange=async e=>{if(busy)return;const files=[...e.target.files];e.target.value='';if(files.length!==4){say('사진을 순서대로 정확히 네 장 선택하세요.');return}const id=++run;busy=true;stop();sync();try{const result=[];for(const file of files){if(file.size>35*1024*1024)throw Error('사진 크기를 줄여 주세요.');const u=URL.createObjectURL(file);try{const im=new Image();im.src=u;await im.decode();result.push(snapshot(im,im.naturalWidth,im.naturalHeight))}finally{URL.revokeObjectURL(u)}}if(id!==run)return;shots=result;draw();say('완성! 저장하거나 조 대표 사진으로 제출하세요.')}catch(e){if(id===run)say('사진을 열 수 없습니다. JPG 또는 PNG 사진 네 장을 선택하세요.')}finally{if(id===run){busy=false;sync()}}};
-  $('[data-native]').onchange=async e=>{const file=e.target.files?.[0];e.target.value='';if(!file||busy||shots.length>=4)return;const id=++run;stop();busy=true;sync();const u=URL.createObjectURL(file);try{const img=new Image();img.src=u;await img.decode();if(id!==run)return;shots.push(snapshot(img,img.naturalWidth,img.naturalHeight));draw();say(shots.length===4?'완성! 저장 또는 제출하세요.':concepts[shots.length]+' · 기본 카메라로 다음 컷을 찍으세요.')}catch{say('사진을 열지 못했습니다. 다시 찍어 주세요.')}finally{URL.revokeObjectURL(u);if(id===run){busy=false;sync()}}};
-  if(btn('sample'))btn('sample').onclick=()=>{shots=concepts.map((_,i)=>{const o=document.createElement('canvas');o.width=640;o.height=480;const g=o.getContext('2d');g.fillStyle=['#90b8ce','#d9bf94','#a9c1a1','#c5a8b9'][i];g.fillRect(0,0,640,480);g.fillStyle='#fff';g.font='bold 44px system-ui';g.textAlign='center';g.fillText('체험 이미지 '+(i+1),320,240);return o});draw();sync();say('체험 이미지가 완성되었습니다. 저장 및 제출을 연습하세요.')};
-  btn('reset').onclick=reset;
-  btn('save-photo').onclick=()=>{if(photoBlob)save(photoBlob,'hanyoung-team-'+team+'-fourcut.jpg')};
-  btn('save-video').onclick=()=>{if(movie)save(movie,'jade-team-'+team+'-fourcut.'+(movie.type.includes('mp4')?'mp4':'webm'))};
-  btn('submit').onclick=async()=>{if(busy||shots.length!==4)return;if(!btn('consent').checked){say('조원 모두의 동의를 확인해 주세요.');return}busy=true;btn('submit').disabled=true;btn('reset').disabled=true;try{say('제출 중…');await onSubmit(jpeg(c),btn('shared').checked);close()}catch(e){say(e.message||'제출에 실패했습니다. 다시 시도하세요.');btn('submit').disabled=false;btn('reset').disabled=false;busy=false}};
-  mark();draw();sync();d.showModal();window.addEventListener('pagehide',close,{once:true});
+  function stop(){stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null}
+  function close(){closed=true;run++;stop();d.close();d.remove();document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',onPageHide)}
+  async function leave(){if(filled()&&!confirm('사진관을 나갈까요? 찍은 사진은 다시 들어오면 이어집니다.'))return;close()}
+  const onHide=()=>{if(document.hidden&&stream){run++;stop();busy=false;sync();say('카메라가 꺼졌습니다. 다시 켜서 이어 찍으세요.')}};
+  const onPageHide=()=>{run++;stop()};
+  document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',onPageHide);
+  d.addEventListener('cancel',e=>{e.preventDefault();leave()});
+  function next(){const i=shots.findIndex(s=>!s);at=i<0?3:i}
+  function go(n){
+   step=n;if(n!==1){run++;stop();busy=false}say('');
+   d.querySelectorAll('[data-step]').forEach(s=>s.hidden=+s.dataset.step!==n);[...$('.booth-steps').children].forEach((li,i)=>{li.className=i===n?'now':i<n?'past':''});
+   if(n===2){paint(canvas,k,team,shots);makeMovie()}sync();d.scrollTop=0;
+  }
+  function pickers(){
+   for(const [box,thumb] of [[$('.frame-picks'),true],[$('.frame-swap'),false]]){
+    box.replaceChildren(...FRAMES.map((f,i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',String(i===k));
+     if(thumb){const c=document.createElement('canvas');paint(c,i,team,shots,.3);b.append(c)}
+     const t=document.createElement('span');t.innerHTML='<b>'+f.name+'</b>'+(thumb?'<small>'+f.note+'</small>':'');b.append(t);
+     b.onclick=()=>{if(busy)return;k=i;keep();pickers();if(step===2){paint(canvas,k,team,shots);makeMovie()}};return b}));
+   }
+  }
+  function sync(){
+   const [title,text]=CONCEPTS[at];$('.concept-no').textContent=at+1;$('.concept b').textContent=title;$('.concept p').textContent=text;
+   $('.finder-off').hidden=!!stream;$('.finder').classList.toggle('portrait',k===1);btn('flip').hidden=!stream;btn('flip').disabled=busy;btn('camera').disabled=busy;
+   const shoot=$('[data-do=shoot]');shoot.hidden=!stream;shoot.disabled=busy;shoot.textContent=busy?'촬영 중…':(at+1)+'번째 컷 '+(shots[at]?'다시 ':'')+'찍기 · '+SECONDS+'초 후';
+   $('[data-step="1"] [data-do=to-done]').hidden=!full();$('[data-hint]').textContent=filled()?'마음에 들지 않는 컷을 누르면 그 컷만 다시 찍습니다.':'사진은 한 컷씩, 네 번 찍습니다.';
+   d.querySelectorAll('[data-native],[data-album]').forEach(i=>{i.disabled=busy;i.parentElement.classList.toggle('off',busy)});
+   $('[data-record]').disabled=busy||filled()>0;
+   $('.shots').replaceChildren(...shots.map((s,i)=>{const b=document.createElement('button');b.type='button';b.className=(i===at?'now':'')+(s?' has':'');b.setAttribute('aria-label',(i+1)+'번째 컷'+(s?' 다시 찍기':''));
+    if(s){const c=grab(s,s.width,s.height,false,260);b.append(c)}else b.textContent=i+1;b.onclick=()=>{if(!busy){at=i;sync()}};return b}));
+   $('[data-do=save-video]').hidden=!movie;
+  }
+  async function camera(){
+   const id=++run;stop();busy=true;sync();say('카메라를 켜는 중입니다…');
+   try{
+    if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(Error(),{name:'NotFoundError'});
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:960}},audio:false});
+    if(id!==run||closed){s.getTracks().forEach(t=>t.stop());return}
+    stream=s;s.getVideoTracks()[0].onended=()=>{if(stream===s){stop();busy=false;sync();say('카메라 연결이 끊겼습니다. 다시 켜 주세요.')}};
+    video.srcObject=s;video.style.transform=facing==='user'?'scaleX(-1)':'';await video.play();if(id===run)say('');
+   }catch(e){if(id===run){stop();say(CAMERA_HELP[e.name]||'카메라를 켤 수 없습니다. ‘휴대폰 카메라’ 또는 ‘앨범’으로 계속할 수 있습니다.')}}
+   finally{if(id===run){busy=false;sync()}}
+  }
+  async function shoot(){
+   if(busy||!stream||!video.videoWidth)return;
+   const id=run,slot=at,clip=[],record=$('[data-record]').checked&&!!videoType(),count=$('.count');busy=true;sync();say('');d.scrollTop=0;
+   try{
+    const end=performance.now()+SECONDS*1000;let shown=0,lastFrame=0;
+    while(performance.now()<end){
+     const left=(end-performance.now())/1000,n=Math.ceil(left);if(n!==shown){shown=n;count.textContent=n}
+     if(record&&left<=CLIP_SECONDS&&performance.now()-lastFrame>=1000/CLIP_FPS){lastFrame=performance.now();clip.push(grab(video,video.videoWidth,video.videoHeight,facing==='user',400))}
+     await delay(40);if(id!==run||closed)return;
+    }
+    if(!video.videoWidth)throw Error();
+    shots[slot]=grab(video,video.videoWidth,video.videoHeight,facing==='user',1400);clips[slot]=clip;movie=null;movieFor='';
+    $('.flash').classList.remove('go');void $('.flash').offsetWidth;$('.flash').classList.add('go');navigator.vibrate?.(60);
+    keep();next();if(full()){await delay(450);if(id===run&&!closed)go(2)}
+   }catch{say('촬영하지 못했습니다. 다시 시도해 주세요.')}
+   finally{count.textContent='';if(id===run&&!closed){busy=false;sync()}}
+  }
+  async function files(list){
+   if(busy||!list.length)return;const id=++run;stop();busy=true;sync();say('사진을 불러오는 중입니다…');
+   try{
+    const got=[];for(const f of list.slice(0,4))got.push(await fromFile(f));if(id!==run||closed)return;
+    if(got.length===4){shots=got;clips=[[],[],[],[]]}else for(const s of got){shots[at]=s;clips[at]=[];next()}
+    movie=null;movieFor='';next();keep();say(list.length>4?'앞에서부터 네 장만 사용했습니다.':'');if(full()){go(2);return}
+   }catch{if(id===run)say('사진을 열 수 없습니다. JPG 또는 PNG 사진을 선택해 주세요.')}
+   finally{if(id===run&&!closed){busy=false;sync()}}
+  }
+  async function makeMovie(){
+   const type=videoType(),id=run,want=k+':'+clips.map(c=>c.length).join();
+   if(!type||!$('[data-record]').checked||!clips.every(c=>c.length)||movieFor===want)return;
+   movie=null;movieFor=want;sync();say('영상을 만드는 중입니다…');let media;
+   try{
+    const c=document.createElement('canvas'),parts=[];paint(c,k,team,shots,.5);media=c.captureStream(CLIP_FPS);
+    const rec=new MediaRecorder(media,{mimeType:type,videoBitsPerSecond:3500000});
+    const done=new Promise(ok=>{rec.ondataavailable=e=>e.data.size&&parts.push(e.data);rec.onstop=()=>ok(new Blob(parts,{type}));rec.onerror=()=>ok(null)});
+    rec.start();const n=CLIP_FPS*CLIP_SECONDS*2;
+    for(let i=0;i<n&&id===run&&movieFor===want;i++){paint(c,k,team,clips.map(x=>x[i%x.length]),.5);await delay(1000/CLIP_FPS)}
+    if(rec.state!=='inactive')rec.stop();const blob=await Promise.race([done,delay(4000).then(()=>null)]);
+    if(id===run&&movieFor===want){movie=blob?.size?blob:null;say(movie?'':'이 휴대폰에서는 영상을 만들 수 없습니다. 사진은 그대로 저장할 수 있습니다.');sync()}
+   }catch{if(id===run)say('영상을 만들지 못했습니다. 사진은 그대로 저장할 수 있습니다.')}
+   finally{media?.getTracks().forEach(t=>t.stop())}
+  }
+  async function saved(promise){try{const r=await promise;say(r==='downloaded'?'휴대폰에 저장했습니다. 갤러리 또는 다운로드 폴더를 확인하세요.':'')}catch(e){say(e.message)}}
+  async function submit(){
+   if(busy||!full())return;if(!$('[data-consent]').checked){say('조원 모두의 동의를 먼저 확인해 주세요.');$('[data-consent]').focus();return}
+   busy=true;const b=$('[data-do=submit]');b.disabled=true;b.textContent='제출하는 중…';say('');
+   try{await onSubmit(forUpload(canvas),$('[data-shared]').checked);forget();close()}
+   catch(e){if(closed)return;say((e.message||'제출하지 못했습니다.')+' 사진은 그대로 남아 있습니다.');b.disabled=false;b.textContent='다시 제출하기';busy=false}
+  }
+  const samples=()=>{shots=CONCEPTS.map((t,i)=>{const c=document.createElement('canvas');c.width=1000;c.height=760;const g=c.getContext('2d');g.fillStyle=['#8fa9a0','#c3ac84','#7f93ad','#b58f86'][i];g.fillRect(0,0,1000,760);g.fillStyle='#fff';g.textAlign='center';g.font='700 54px "Gowun Batang",serif';g.fillText('체험 사진 '+(i+1),500,390);return c});next();go(2)};
+  const actions={close:leave,camera,shoot,submit,sample:samples,flip(){facing=facing==='user'?'environment':'user';camera()},'to-shoot'(){if(!busy){if(step===2)at=0;go(1)}},'to-done'(){if(!busy&&full())go(2)},
+   save(){saved(JadeSave.save(JadeSave.toBlob(canvas.toDataURL('image/jpeg',.94)),'hanyoung-team'+team+'-fourcut.jpg'))},
+   'save-video'(){if(movie)saved(JadeSave.save(movie,'hanyoung-team'+team+'-fourcut.'+(movie.type.includes('mp4')?'mp4':'webm')))}};
+  d.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)actions[b.dataset.do]()});
+  for(const q of ['[data-native]','[data-album]'])$(q).onchange=e=>{const list=[...e.target.files];e.target.value='';files(list)};
+  if(!videoType())$('[data-video-opt]').hidden=true;
+  d.showModal();go(0);fontsReady().then(()=>{if(!closed){pickers();if(step===2)paint(canvas,k,team,shots);restore()}});
  }
- return {open};
+ return {open,CONCEPTS,FRAMES,paint,fontsReady};
 })();

@@ -1,0 +1,70 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const H=require('./helper'),{call,who,join,cred,JPEG}=H;
+const status=async(p,o)=>(await call('status',p?who(p):{},o)).data;
+const expire=sql=>H.query(`UPDATE jw_event SET deadline=now()-interval '${sql}' WHERE mode='field'`);
+
+test('28 people joining at the same time land in six balanced teams, each with one lead',async()=>{
+ const {teams}=await H.event();
+ assert.deepEqual(Object.values(teams).map(t=>t.length).sort(),[4,4,5,5,5,5]);
+ for(const t of Object.values(teams)){assert.equal(t.filter(p=>p.lead).length,1);const s=await status(t[0]);assert.equal(s.teams.find(x=>x.number===s.me.number).members.length,t.length)}
+ assert.equal((await status(teams[1][0])).phase,'drawn');
+ assert.equal(new Set((await status(teams[1][0])).teams.map(t=>t.theme[0])).size,6);
+});
+test('a saved plan is used as is',async()=>{
+ await H.setup();
+ for(let i=1;i<=8;i++)await H.asOwner("INSERT INTO jw_expected_roster(mode,name,sort_order,team_number,is_captain) VALUES('field',$1,$2,$3,$4)",['t'+i,i,i<=4?1:2,i===4||i===5]);
+ const p=await join('t4'),s=await status(p);assert.equal(s.me.number,1);assert.equal(s.me.lead,true);
+ assert.deepEqual(s.teams[0].members.map(x=>x.name),['t1','t2','t3','t4']);
+});
+test('join: retry with the same credential succeeds, name theft is refused, a teammate can release a seat',async()=>{
+ const {teams}=await H.event(8),[a,b]=teams[1],other=teams[2][0];
+ assert.equal((await call('join',{...who(a),name:a.name})).status,200);
+ assert.equal((await call('join',{...cred(),name:a.name})).status,409);
+ assert.equal((await call('join',{...cred(),name:'외부인'})).status,400);
+ assert.equal((await call('release',{...who(other),name:a.name})).status,403);
+ assert.equal((await call('release',{...who(b),name:a.name})).status,200);
+ assert.equal((await status(a)).me,null);
+ assert.equal((await status(b)).me.lead,true,'a deputy takes over while the captain is away');
+ const c=cred();const again=await call('join',{...c,name:a.name});assert.equal(again.data.id,a.id,'same record, so votes and comments survive');
+ assert.equal((await call('join',{...c,name:a.name})).data.id,a.id,'retry after a lost response');
+ assert.equal((await status({id:a.id,token:c.token})).me.lead,true);assert.equal((await status(b)).me.lead,false);
+});
+test('only a team lead starts, and only when every team is represented',async()=>{
+ const {teams}=await H.event(),lead=teams[3][0],member=teams[3][1];
+ assert.equal((await call('start',who(member))).status,403);
+ for(const p of teams[2])await call('person-release',{name:p.name},{admin:true});
+ assert.match((await call('start',who(lead))).data.error,/2조/);
+ await join(teams[2][0].name);
+ assert.equal((await call('mission',{...who(lead),mission:'walk'})).status,409);
+ assert.equal((await call('start',{...who(lead),minutes:40})).status,200);
+ const s=await status(lead);assert.equal(s.phase,'play');const left=Date.parse(s.deadline)-Date.now();assert.ok(left>39*60000&&left<=40*60000+2000);
+ assert.equal((await call('extend',who(member))).status,403);assert.equal((await call('extend',who(lead))).status,200);
+});
+test('missions: simultaneous duplicates score once and sync to the whole team',async()=>{
+ const {teams}=await H.event();await call('start',who(teams[1][0]));
+ const r=await Promise.all(teams[1].map(p=>call('mission',{...who(p),mission:'fourcut',jpeg:JPEG,consent:true})));
+ assert.deepEqual(r.map(x=>x.status).sort(),[200,...Array(r.length-1).fill(409)]);
+ assert.equal((await call('mission',{...who(teams[1][0]),mission:'photo',jpeg:'bad',consent:true})).status,400);
+ assert.equal((await call('mission',{...who(teams[1][0]),mission:'photo',jpeg:JPEG})).status,400);
+ const all=await Promise.all(Object.values(teams).map(t=>call('mission',{...who(t[0]),mission:'walk'})));assert.ok(all.every(x=>x.status===200));
+ for(const p of teams[1]){const t=(await status(p)).teams.find(x=>x.number===1);assert.equal(t.score,200);assert.deepEqual(t.done,['fourcut','walk'])}
+});
+test('fourcut privacy, likes, comments and deletion',async()=>{
+ const {teams}=await H.event(),a=teams[1][0],b=teams[2][0];await call('start',who(a));
+ await call('mission',{...who(a),mission:'fourcut',jpeg:JPEG,consent:true});
+ assert.equal((await call('fourcut-image',{...who(a),number:1})).status,200);
+ assert.equal((await call('fourcut-image',{...who(b),number:1})).status,404);
+ assert.equal((await call('fourcut-image',{number:1})).status,404);
+ assert.equal((await status(b)).teams.find(t=>t.number===1).publicFourcut,undefined);
+ assert.equal((await call('fourcut-like',{...who(b),number:1,liked:true})).status,403);
+ await call('photo-share',{...who(a),kind:'fourcut',shared:true});
+ assert.equal((await call('fourcut-image',{...who(b),number:1})).status,200);
+ for(let i=0;i<2;i++)assert.equal((await call('fourcut-like',{...who(b),number:1,liked:true})).status,200);
+ assert.equal((await call('fourcut-comment',{...who(b),number:1,body:' '})).status,400);
+ assert.equal((await call('fourcut-comment',{...who(b),number:1,body:'<b>멋져요</b>'})).status,200);
+ const t=(await status(b)).teams.find(x=>x.number===1);assert.equal(t.likes,1);assert.equal(t.liked,true);assert.equal(t.comments[0].mine,true);assert.equal(t.score,100);
+ assert.equal((await call('fourcut-comment-delete',{...who(a),commentId:t.comments[0].id})).status,403);
+ assert.equal((await call('fourcut-comment-delete',{...who(b),commentId:t.comments[0].id})).status,200);
+ await call('photo-share',{...who(a),kind:'fourcut',shared:false});assert.equal((await call('fourcut-image',{...who(b),number:1})).status,404);
+});

@@ -1,227 +1,384 @@
 'use strict';
 (()=>{
- const page=document.body.dataset.page,mc=page==='mc',show=page==='show',root=document.getElementById('app');
- if(show)document.body.classList.add('screen');
- const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
- const get=(k,session=false)=>{try{return (session?sessionStorage:localStorage).getItem(k)||''}catch{return ''}};
- const put=(k,v,session=false)=>{try{(session?sessionStorage:localStorage).setItem(k,v)}catch{}};
- let requestedMode=new URLSearchParams(location.search).get('mode'),previewMode=page==='join'&&requestedMode==='preview',mode=requestedMode==='demo'?'practice':requestedMode==='legacy-demo'?'demo':'field', code=get('jade-world-event-v1'),admin=get('jade-world-admin-v1',true);
- const invitePart=new URLSearchParams(location.hash.slice(1)).get('join');
- let invited=page==='join'&&!previewMode&&mode==='field'&&/^[A-F0-9]{48}$/.test(invitePart||'');
- if(invited){code=invitePart;put('jade-world-invite-v1',invitePart);if(get('jade-world-invite-v1')===invitePart)history.replaceState(null,'',location.pathname+location.search);}
- const savedInvite=page==='join'&&!previewMode&&mode==='field'?get('jade-world-invite-v1'):'';
- if(savedInvite){invited=true;code=savedInvite;}
- let accessPending=invited&&!!code,joiningName='',nameSearch='',teamDraft=null,planSignature='',teamCount=6;
- let cred=readCred(),state=null,busy=false,refreshing=false,lastJSON='',epoch=0,loaded=new Map(),photo=null,selectingPhoto=false,clock=null,preparing=new Set(),errorText='';
- const phases=['lobby','drawn','play','reveal','vote','results'],phaseLabels=['참가 등록','팀 편성','미션 수행','사진 공개','투표','최종 결과'];
- let activeTab='missions',activeMission='',lastPhase='',consentDraft={},walkRoute='',gpsState='',previewPhoto=null,previewFourcut=null;
- const practice=mode==='practice',modeQuery=previewMode?'?mode=preview':practice?'?mode=demo':mode==='demo'?'?mode=legacy-demo':'',tieActive=()=>!!state?.tiebreak&&state.tiebreak.status!=='done';
- function readCred(){try{return JSON.parse(get('jw-person-'+mode,mode==='practice'))||null}catch{return null}}
- function token(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('')}
- async function api(action,data={},long=false){if(previewMode){
- if(action==='status')return state;
- if(action==='mission'){const team=state.teams[0];if(!team.done.includes(data.mission)){team.done.push(data.mission);team.score=team.done.length*100;if(data.mission==='fourcut'&&data.jpeg){previewFourcut=data.jpeg;team.hasFourcut=true;team.fourcutShared=team.publicFourcut=data.shared===true;team.likes=0;team.liked=false;team.comments=[];}if(data.mission==='photo'&&data.jpeg){previewPhoto=data.jpeg;team.ownPhoto=true;team.hasPhoto=true;}}return {ok:true};}
- if(action==='fourcut-like'){const t=state.teams[0];t.liked=data.liked;t.likes=data.liked?1:0;return {ok:true}}
- if(action==='fourcut-comment'){state.teams[0].comments.push({id:crypto.randomUUID(),body:data.body,name:state.me.name,mine:true});return {ok:true}}
- if(action==='fourcut-comment-delete'){state.teams[0].comments=state.teams[0].comments.filter(c=>c.id!==data.commentId);return {ok:true}}
- if(action==='fourcut-hide'){state.teams[0].publicFourcut=state.teams[0].fourcutShared=false;return {ok:true}}
- if(action==='fourcut-image'&&previewFourcut)return {jpeg:previewFourcut,canSave:true};
- if(action==='image'&&previewPhoto)return {jpeg:previewPhoto,canSave:true};
- throw Error('체험에서는 해당 기능을 사용하지 않습니다.');
- }const headers={'Content-Type':'application/json'};if(mc&&admin)headers['x-jade-admin']=admin;else if(code)headers['x-jade-event']=code;
- const c=new AbortController(),tid=setTimeout(()=>c.abort(),long?275000:20000);try{const r=await fetch('/api/event',{method:'POST',headers,body:JSON.stringify({action,mode,...(!mc&&!show&&cred?cred:{}),...data}),signal:c.signal,cache:'no-store'});let v;try{v=await r.json()}catch{throw Error('서버 응답을 확인하지 못했습니다.')}if(!r.ok)throw Object.assign(Error(v.error||'연결 오류'),{status:r.status});return v}finally{clearTimeout(tid)}}
- function head(){if(!mc&&!show)return '<header class="app-header"><a class="brand" href="./'+modeQuery+'"><span class="mark">J.</span><span>JADE WORLD</span></a><nav class="nav"><a href="./event-guide.html">진행 안내</a>'+(previewMode?'<a href="./?mode=demo">연습 참가</a>':invited?'':'<a href="./mc.html'+modeQuery+'">운영자</a>')+'</nav></header>';return '<header><a class="brand" href="./'+modeQuery+'"><span class="mark">J.</span> JADE WORLD</a><nav class="nav"><a href="./event-guide.html">진행 안내</a>'+(mc||show?'<a href="./'+modeQuery+'">참가자</a><a href="./mc.html'+modeQuery+'">운영자</a>':'<a href="./mc.html'+modeQuery+'">운영자</a>')+'</nav></header>'}
- function hero(title,body=''){return '<section class="hero"><h1>'+title+'</h1>'+(body?'<p>'+body+'</p>':'')+'</section>'}
- function stage(){return '<div class="stage" aria-label="진행 단계">'+phases.map((v,i)=>'<span class="'+(v===state.phase?'current':i<phases.indexOf(state.phase)?'past':'')+'">'+phaseLabels[i]+'</span>').join('')+'</div>'}
- function bar(){return '<div class="row between"><div class="row"><span class="pill">'+(practice?'연습 모드':mode==='demo'?'지난 연습 기록':'현장 연수')+'</span><span class="muted small">'+(state?.count??0)+'명 참가'+(state?.expectedCount?' / '+state.expectedCount+'명 예정':'')+'</span></div><a class="small" href="?mode='+(mode!=='field'?'field':'demo')+'">'+(mode!=='field'?'현장 모드':'연습 모드')+'</a></div>'}
- function setStatus(s){errorText=s;const e=$('#status');if(e)e.textContent=s;}
- function timer(){if(!state?.deadline)return '';return '<div class="panel row between"><div><b>미션 남은 시간</b><div class="small muted">뛰지 말고 천천히 걸어요. 남은 시간은 안내용이며, 미션 종료는 MC가 결정합니다.</div></div><span class="bigtime" id="timer">--:--</span></div>'}
- function updateClock(){const e=$('#timer');if(e&&state?.deadline){const s=Math.max(0,Math.ceil((Date.parse(state.deadline)-Date.now())/1000));e.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}const t=$('#tie-timer');if(t&&state?.tiebreak?.deadline){const n=Math.max(0,Math.ceil((Date.parse(state.tiebreak.deadline)-Date.now())/1000));t.textContent=n+'초';if(n===0)document.querySelectorAll('[data-answer]').forEach(b=>b.disabled=true)}}
- function announcement(){return state.announcement?'<div class="notice"><b>MC 안내'+(state.hostName?' · '+esc(state.hostName)+' 선생님':'')+'</b><br>'+esc(state.announcement)+'</div>':''}
- function rankList(final=false){return '<div class="panel"><h2>'+(final?'최종 순위':'미션 현황')+'</h2>'+(state.teams.length?state.teams.map(t=>'<div class="rank"><div class="pos">'+t.rank+'</div><div><b>'+t.number+'조'+(state.me?.number===t.number?' · 우리 조':'')+'</b><div class="muted small">'+t.done.length+'/4 미션'+(t.votes!==null?' · '+t.votes+'표':'')+'</div></div><div class="score">'+t.score+'점</div></div>').join(''):'<p class="muted">팀 편성 후 표시됩니다.</p>')+'<p class="small muted">미션당 100점. 동점은 사진 득표수 우선, 1·2위가 같으면 A/B 텔레파시 결승으로 결정합니다.</p></div>'}
- function teamCards(){return '<div class="grid">'+[...state.teams].sort((a,b)=>a.number-b.number).map(t=>'<div class="panel"><h2>'+t.number+'조 <span class="pill">'+t.count+'명</span></h2><div class="roster">'+(t.members||[]).map(n=>'<span class="'+(t.captain===n?'captain-tag':'')+'">'+esc(n)+(t.captain===n?' · 팀장':'')+'</span>').join('')+'</div></div>').join('')+'</div>'}
- function howTo(){return participantGuide({previewLink:true})}
- function login(){if(!mc&&!show&&accessPending)return intro()+'<section class="panel loading-panel"><b>참가 명단 확인 중…</b><p class="muted small">잠시만 기다려 주세요.</p></section>';
- if(!mc&&!show&&mode==='field'&&!code&&!previewMode)return intro()+participantGuide()+'<section class="panel"><h2>참가 링크로 입장</h2><p>단체 채팅방에 공유된 전용 참가 링크를 눌러 주세요. 따로 행사코드를 입력하지 않아도 됩니다.</p><a class="btn full" href="./?mode=preview">미션 게임 체험하기</a></section><details class="panel"><summary>기존 코드로 접속</summary><form id="login" class="form"><label for="code">행사 코드</label><input id="code" required autocomplete="off"><button class="full">접속하기</button></form></details>';
- return (!mc&&!show?intro():hero(mc?'MC 진행실':show?'함께 보는 연수':'제이드가든 팀 미션',mc?'운영자 비밀번호로 접속하세요.':'참가 링크 또는 행사 코드를 확인해 주세요.'))+'<div class="panel"><div class="row between"><span class="pill">'+(practice?'연습 모드':'현장 모드')+'</span><a href="?mode='+(practice?'field':'demo')+'">'+(practice?'현장 모드':'연습 모드')+'</a></div><h2>'+(mc?'운영자 로그인':'행사 코드 입력')+'</h2><form id="login" class="form"><label for="code">'+(mc?'관리자 비밀번호':'행사 코드')+'</label><input id="code" type="'+(mc?'password':'text')+'" required autocomplete="off" placeholder="'+(mc?'비밀번호를 입력하세요':'MC가 안내한 행사 코드')+'"><button class="btn full">접속하기</button></form></div>'+(!mc&&!show?howTo():'')}
- function phaseTitle(){return tieActive()?'동점 결승 · A/B 텔레파시':phaseLabels[phases.indexOf(state.phase)]}
+ // ---------- setup ----------
+ const show=document.body.dataset.page==='show',root=document.getElementById('app'),query=new URLSearchParams(location.search);
+ const manage=query.has('manage')&&!show,preview=query.get('mode')==='preview',practice=query.get('mode')==='demo',mode=practice?'practice':'field';
+ const store=(k,v,session=false)=>{const s=session?'sessionStorage':'localStorage';try{if(v===undefined)return window[s].getItem(k)||'';v===null?window[s].removeItem(k):window[s].setItem(k,v)}catch{return ''}};
+ const $=(q,el=document)=>el.querySelector(q),$$=(q,el=document)=>[...el.querySelectorAll(q)];
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+ const PERSON='jw-person-'+mode,INVITE='jade-world-invite-v1',CODE='jade-world-event-v1',ADMIN='jade-world-admin-v1';
+ const invite=new URLSearchParams(location.hash.slice(1)).get('join')||'';
+ if(/^[A-F0-9]{48}$/i.test(invite))store(INVITE,invite.toUpperCase());   // the link stays in the address bar, so "open in Safari/Chrome" keeps working
+ let code=store(INVITE)||store(CODE),admin=manage?store(ADMIN,undefined,true):'',cred=readCred();
+ let state=null,seen='',dirty=false,busy=false,loading=false,offset=0,linkError='',offline=false;
+ let tab='home',mission='',album='fourcut',route='',gps='',search='',photo=null,minutes=40,draft=null,draftFrom='',auditData=null,lastPhase='';
+ const fake=preview?JadePreview():null;
+ function readCred(){try{return JSON.parse(store(PERSON,undefined,practice))||null}catch{return null}}
+ function setCred(v){cred=v;store(PERSON,v?JSON.stringify(v):null,practice)}
+ const hex=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
+ const uuid=()=>{const h=hex(16);return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20)};
 
- function icon(n){const paths={missions:'<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/>',team:'<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v2"/>',photos:'<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 17 5-5 4 4 3-3 6 6"/>',ranks:'<path d="M4 20h16M7 20v-7h4v7M13 20V8h4v12M9 3l2 2 4-4"/>',pin:'<path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',camera:'<path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/>',talk:'<path d="M20 11a8 8 0 0 1-8 8H8l-5 3 1-6a8 8 0 1 1 16-5Z"/><path d="M8 10h8M8 14h5"/>',arrow:'<path d="m9 18 6-6-6-6"/>',back:'<path d="m15 18-6-6 6-6"/>',check:'<path d="m5 12 4 4L19 6"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'};return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+paths[n]+'</svg>'}
- function appNav(){return '<nav class="app-bottom" aria-label="게임 메뉴">'+[['missions','미션'],['team','우리 조'],['photos','사진'],['ranks','순위']].map(([id,label])=>'<button type="button" data-tab="'+id+'" class="'+(activeTab===id?'selected':'')+'" '+(activeTab===id?'aria-current="page"':'')+'>'+icon(id)+'<span>'+label+'</span></button>').join('')+'</nav>'}
- function intro(){return '<section class="app-cover"><img src="./garden.webp" alt="유럽풍 정원 콘셉트 일러스트"><div><span>JADE GARDEN</span><h1>제이드가든<br>팀 미션</h1><p>함께 찾고, 찍고, 즐기는 팀 게임</p></div><small>콘셉트 이미지</small></section>'}
- function showPreviewNotice(){return previewMode?'<div class="preview-strip"><b>체험 모드</b><span>실제 행사에 전송되지 않습니다.</span><button class="outline compact" id="preview-reset">다시 시작</button></div>':''}
- const questInfo={fourcut:{title:'우리 조의 인생네컷',desc:'네 가지 포즈 · 제이드가든 기념 프레임',type:'사진',icon:'camera',duration:'약 5분'},walk:{title:'정원 탐색',desc:'GPS로 도착 확인 · 숨겨진 관찰 미션',type:'GPS / 카페 대체',icon:'pin',duration:'약 5분'},photo:{title:'AI 상황극 사진',desc:'우리 조만의 콘셉트로 한 장 촬영',type:'사진',icon:'camera',duration:'약 10분'},talk:{title:'공통점 찾기',desc:'조원들의 의외의 공통점 발견',type:'카페',icon:'talk',duration:'약 5분'}};
- function gameProgress(t){const n=t.done.length;return '<section class="game-progress"><div class="row between"><span class="progress-team">'+t.number+'조 <span>· '+esc(state.me.name)+(t.captain===state.me.name?' (팀장)':'')+'</span></span>'+(state.phase==='play'&&state.deadline?'<span class="app-clock" title="안내용 타이머 · 종료는 MC가 결정합니다.">'+icon('clock')+'<span id="timer">--:--</span></span>':'<span class="app-phase">'+phaseTitle()+'</span>')+'</div><div class="progress-inner"><div><div class="progress-label">미션 진행률</div><strong>'+n+'<span> / 4 완료</span></strong></div><div class="progress-points"><strong>'+t.score+'</strong> 점</div></div><div class="progress-track" role="progressbar" aria-label="미션 완료" aria-valuenow="'+n+'" aria-valuemax="4" aria-valuemin="0"><i style="width:'+n/4*100+'%"></i></div></section>'}
- function questCards(t){return '<section class="quest-list"><div class="row between quest-heading"><h2>미션 목록</h2><span class="small muted">원하는 순서로 진행</span></div><p class="small muted mission-tip">팀장 또는 팀원 한 명이 완료하면 팀 전체에 반영됩니다.</p>'+['walk','photo','fourcut','talk'].map(id=>{const q=questInfo[id],done=t.done.includes(id);return '<button type="button" class="quest-card quest-'+id+(done?' is-done':'')+'" data-quest="'+id+'"><span class="quest-art">'+(id==='photo'?'<img src="./poses.webp" alt="">':id==='walk'?'<img src="./garden.webp" alt="">':icon(q.icon))+(done?'<span class="quest-done">'+icon('check')+'</span>':'')+'</span><span class="quest-copy"><span class="quest-meta">'+q.type+' · '+q.duration+'</span><b>'+q.title+'</b><span class="quest-desc">'+q.desc+'</span><span class="quest-points">'+(done?'완료 · +100점':'+100점')+'</span></span><span class="quest-arrow">'+icon('arrow')+'</span></button>'}).join('')+'</section>'}
- function walkPanel(t){if(t.done.includes('walk'))return '<section class="panel quest-detail"><div class="success">✓ 정원 탐색 완료 · +100점</div><p>함께 발견한 정원의 순간을 기억해 두세요.</p></section>';
- return '<section class="panel quest-detail"><div class="quest-detail-cover"><img src="./garden.webp" alt="정원 탐험 콘셉트 이미지"><span>정원 탐색 · 콘셉트 이미지</span></div><h2>작은 유럽의 흔적을 찾아라</h2><p>정원에 도착했다면 GPS를 확인해 미션을 열어 보세요. 추운 날에는 카페 탐색으로도 참여할 수 있습니다.</p><div class="route-options"><button class="'+(walkRoute==='gps'?'route-selected':'outline')+'" id="check-gps">'+icon('pin')+(previewMode?'도착 확인 체험':'GPS 도착 확인')+'</button><button class="'+(walkRoute==='cafe'?'route-selected':'outline')+'" id="cafe-route">카페에서 탐색</button></div><p class="small muted">위치는 도착 확인에만 기기에서 사용합니다. 서버에 전송하거나 저장하지 않습니다.</p>'+(gpsState?'<div class="notice" role="status">'+esc(gpsState)+'</div>':'')+(walkRoute?'<div class="unlocked"><span class="pill">미션 공개</span><h3>우리 조의 유럽 한 장면</h3><ol><li>주변에서 유럽을 떠올리게 하는 요소 한 가지를 찾아보세요. (건물, 정원, 창밖 풍경 등)</li><li>조원과 발견한 이유를 한 문장씩 나눠 보세요.</li><li>우리 조가 고른 장면에 재미있는 이름을 붙여 보세요.</li></ol><button class="full" data-mission="walk">탐색 미션 완료 · +100점</button></div>':'')+'</section>'}
- function talkPanel(t){return '<section class="panel quest-detail"><div class="detail-icon">'+icon('talk')+'</div><h2>뜻밖의 공통점 찾기</h2>'+(t.done.includes('talk')?'<p class="success">✓ 대화 미션 완료 · +100점</p>':'<p>카페에서도 조용히 즐길 수 있는 미션입니다.</p><div class="unlocked"><h3>조원 전원이 참여하세요</h3><ol><li>각자 좋아하는 여행지, 음식, 취미 중 하나를 이야기해 보세요.</li><li>조원 모두에게 해당하는 공통점 한 가지와 두 명 이상에게 해당하는 공통점 한 가지를 찾아 보세요.</li><li>가장 의외인 공통점을 뽑고 우리 조끼리 공유하세요.</li></ol><button class="full" data-mission="talk">공통점 미션 완료 · +100점</button></div>')+'</section>'}
- function teamDetail(t){return '<section class="panel team-detail"><div class="row between"><h2>'+t.number+'조 팀원</h2><span class="pill">'+t.count+'명</span></div>'+(t.captain?'<div class="captain-card"><span class="captain-icon">'+icon('team')+'</span><div><span>팀장</span><b>'+esc(t.captain)+(t.captain===state.me.name?' · 나':'')+'</b></div></div>':'')+'<div class="team-member-list">'+(t.members||[]).filter(x=>x!==t.captain).map(x=>'<div>'+esc(x)+(x===state.me.name?'<span>나</span>':'')+'</div>').join('')+'</div><p class="small muted">팀장 또는 팀원 한 분이 미션을 완료하면 팀 점수에 반영됩니다. 각 사진 미션은 팀당 한 장만 제출하세요.</p></section>'}
- function gamePage(t){let content='';if(activeTab==='missions'){
- if(state.phase==='play'){content=activeMission?'<button class="back-link" data-back-quests>'+icon('back')+' 미션 목록</button>'+(activeMission==='fourcut'?fourcutPanel(t):activeMission==='photo'?missionPanel(t,true):activeMission==='walk'?walkPanel(t):talkPanel(t)):questCards(t)+(t.done.length===4?'<div class="all-clear"><span>✓</span><div><b>모든 미션을 완료했습니다!</b><p>카페에서 쉬면서 사진 공개를 기다려 주세요.</p></div></div>':'')+inGameGuide()+gardenInfo()}
- else if(state.phase==='drawn')content=teamDetail(t)+'<section class="panel"><h2>미션 시작을 기다리는 중</h2><p>팀장과 팀원을 확인해 주세요. 시작되면 모든 조가 동시에 네 미션을 열 수 있습니다.</p></section>'+inGameGuide(true);
- else content='<section class="panel"><h2>'+phaseTitle()+'</h2><p>'+ (state.phase==='results'?'미션이 종료되었습니다. 순위와 사진을 확인하세요.':'미션 수행은 종료되었습니다. 사진 메뉴에서 결과를 확인하세요.')+'</p><button data-tab="photos" class="full">사진 확인하기</button></section>'+(state.phase==='results'?(tieActive()?tiePanel(true):winners()):'');
- }else if(activeTab==='team'){content=teamDetail(t)+gardenInfo()}
- else if(activeTab==='photos'){content=publicFourcuts()+(!t.publicFourcut?ownFourcut(t):'')+ownPhoto(t)+(t.shared?'<button id="withdraw" class="outline compact">우리 조 사진 공개 취소</button>':'')+(previewMode?'<section class="panel"><h2>사진 미리보기</h2><p>제출한 사진을 이 기기에서 확대하고 저장해 보세요. 실제 사진 공개는 운영자가 승인한 뒤 시작됩니다.</p><a class="btn outline full" href="./photo-preview.html">촬영 구도 참고하기</a></section>':gallery(true))}
- else content=(state.phase==='results'?(tieActive()?tiePanel(true):winners()):'')+rankList(state.phase==='results'&&!tieActive());
- return showPreviewNotice()+gameProgress(t)+announcement()+content+appNav();}
- function makePreview(){return {phase:'play',count:5,deadline:new Date(Date.now()+20*60000).toISOString(),announcement:'',me:{name:'체험 참가자',number:1},teams:[{number:1,theme:['비밀 요원으로 발탁되었다!','조원과 등을 맞대고 멋진 표정으로 영화 포스터처럼 촬영하세요.'],done:[],score:0,count:5,captain:'체험 참가자',members:['체험 참가자','가상 조원 1','가상 조원 2','가상 조원 3','가상 조원 4'],rank:1,votes:null,ownPhoto:false,publicPhoto:false,shared:false}],voteCount:0};}
- function openQuest(id){if(state?.phase!=='play')return setStatus('미션 시작 후 열 수 있습니다.');activeTab='missions';activeMission=id;errorText='';render();window.scrollTo(0,0)}
- function handleGPS(){if(previewMode){walkRoute='gps';gpsState='체험용 도착 확인 완료! 실제 GPS는 사용하지 않았습니다.';render();return;}if(!navigator.geolocation){gpsState='위치 확인을 지원하지 않습니다. 카페 탐색을 선택해 주세요.';render();return;}gpsState='정원 도착 여부를 확인하는 중입니다…';render();navigator.geolocation.getCurrentPosition(pos=>{const {latitude,longitude,accuracy}=pos.coords;const rad=x=>x*Math.PI/180, a=Math.sin(rad(latitude-37.8325)/2)**2+Math.cos(rad(37.8325))*Math.cos(rad(latitude))*Math.sin(rad(longitude-127.5423)/2)**2,d=6371000*2*Math.asin(Math.min(1,Math.sqrt(a)));if(d<=800&&accuracy<=300){walkRoute='gps';gpsState='제이드가든 도착 확인 완료! 미션이 열렸습니다.';}else{gpsState='정원 주변 위치를 확인하지 못했습니다. 다시 시도하거나 카페 탐색을 선택하세요.';}if(activeMission==='walk')render();},()=>{gpsState='위치 권한 또는 GPS 신호를 확인해 주세요. 카페 탐색으로도 참여할 수 있습니다.';if(activeMission==='walk')render();},{enableHighAccuracy:true,timeout:12000,maximumAge:0});}
+ async function api(action,data={},{long=false,asAdmin=manage}={}){
+  if(fake)return fake(action,data);
+  const headers={'Content-Type':'application/json'};
+  if(asAdmin)headers['x-jade-admin']=admin;else headers['x-jade-event']=code;
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),long?280000:30000);
+  try{
+   let r;try{r=await fetch('/api/event',{method:'POST',headers,cache:'no-store',signal:ctl.signal,body:JSON.stringify({action,mode,...(!asAdmin&&!show&&cred?{id:cred.id,token:cred.token}:{}),...data})})}
+   catch{throw Object.assign(Error('인터넷 연결이 불안정합니다. 잠시 후 다시 시도해 주세요.'),{network:true})}
+   let v;try{v=await r.json()}catch{throw Object.assign(Error('서버 응답을 확인하지 못했습니다.'),{network:true})}
+   if(!r.ok)throw Object.assign(Error(v.error||'연결 오류'),{status:r.status});return v;
+  }finally{clearTimeout(timer)}
+ }
 
- function namePicker(){
- const names=state.availableNames||[],filtered=names.filter(n=>n.includes(nameSearch.trim()));
- return '<section class="panel name-panel" id="team-entry"><div class="row between"><h2>본인 이름을 선택하세요</h2><span class="pill">'+state.count+' / '+state.expectedCount+'명 접속</span></div><p class="muted small">'+(state.planPublished?'본인 이름을 누르면 배정된 팀을 바로 확인합니다.':'팀 편성이 확정되면 내 팀이 자동으로 표시됩니다.')+'</p><label for="name-search" class="sr-only">이름 검색</label><input id="name-search" placeholder="이름 검색" value="'+esc(nameSearch)+'" autocomplete="off"><div class="name-grid" id="name-grid">'+nameButtons(filtered)+'</div><p class="small muted">이미 접속한 이름은 표시되지 않습니다. 반드시 본인 이름을 선택해 주세요.</p></section>';
+ // ---------- small UI kit ----------
+ const ICON={home:'<path d="M12 21V9M12 13c-5 0-7-3-7-8 5 0 7 3 7 8ZM12 10c0-4 2-6 6-6 0 4-2 6-6 6Z"/>',team:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.9M17.5 14.5A6 6 0 0 1 21 20"/>',gallery:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 3.5 3.5L16 13l4.5 4.5"/>',rank:'<path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 5H4.5c0 3 1.2 5 3.8 5M16 5h3.5c0 3-1.2 5-3.8 5M12 13v4M8.5 20h7M10 17h4"/>',walk:'<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.400 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/>',photo:'<path d="M4 8h3.500l1.500-3h6l1.500 3H20a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 20 19H4a1.500 1.500 0 0 1-1.500-1.500v-8A1.500 1.500 0 0 1 4 8Z"/><circle cx="12" cy="13" r="3.500"/>',fourcut:'<rect x="7" y="2.500" width="10" height="19" rx="1.500"/><path d="M9.500 5.500h5v2.500h-5zM9.500 10h5v2.500h-5zM9.500 14.500h5V17h-5z"/>',talk:'<path d="M20.500 11.500a7.500 7.500 0 0 1-11 6.600L4 20l1.700-4.700A7.500 7.500 0 1 1 20.500 11.500Z"/><path d="M9 10h7M9 13.500h4.500"/>',check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',next:'<path d="m9 5.500 6.500 6.500L9 18.500"/>',back:'<path d="M15 5.500 8.500 12l6.500 6.500"/>',heart:'<path d="M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20Z"/>',lock:'<rect x="5.500" y="10.500" width="13" height="9.500" rx="2"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',clock:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
+ const icon=n=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">'+ICON[n]+'</svg>';
+ function toast(text,bad=false){if(!text)return;let t=$('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.popover='manual'}const host=$$('dialog[open]').at(-1)||document.body;host.append(t);t.textContent=text;t.classList.toggle('bad',bad);t.showPopover?.();clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.remove(),bad?5500:3200)}
+ function ask(title,text,ok='확인',no='취소'){
+  return new Promise(done=>{const d=document.createElement('dialog');d.className='sheet';d.innerHTML='<h2>'+esc(title)+'</h2>'+(text?'<p>'+esc(text)+'</p>':'')+'<button type="button" class="btn full" value="1">'+esc(ok)+'</button><button type="button" class="btn line full" value="">'+esc(no)+'</button>';
+   d.onclick=e=>{const b=e.target.closest('button');if(b||e.target===d){done(!!b?.value);d.close()}};d.oncancel=()=>done(false);d.onclose=()=>d.remove();document.body.append(d);d.showModal()});
  }
- function nameButtons(names){return names.length?names.map(n=>'<button type="button" class="name-choice '+(joiningName===n?'working':'')+'" data-join-name="'+esc(n)+'">'+esc(n)+'</button>').join(''):'<p class="muted small">선택할 수 있는 이름이 없습니다. 운영자에게 문의해 주세요.</p>'}
- function flowStep(n,title,description,extra=''){return '<div class="flow-step '+extra+'"><span class="flow-number">'+n+'</span><div><b>'+title+'</b><p>'+description+'</p></div></div>'}
- function flowMission(id,title,description){
- const img=id==='walk'?'<img src="./garden.webp" alt="">':id==='photo'?'<img src="./poses.webp" alt="">':icon('talk');
- return '<div class="flow-mission '+id+'"><div class="flow-mission-media">'+img+'</div><div class="flow-mission-text"><b>'+title+'</b><span>'+description+'</span><strong>100점</strong></div></div>';
+ async function act(action,data={},message=''){
+  if(busy)return null;busy=true;document.body.classList.add('busy');
+  try{const r=await api(action,data);toast(message);await refresh(true);return r}
+  catch(e){toast(e.message,true);if(e.status===409||e.network)await refresh(true);return null}
+  finally{busy=false;document.body.classList.remove('busy')}
  }
- function flowBody(){
- return '<div class="flow-pair">'+flowStep('1','팀 확인','본인 이름 선택 · 팀장 및 팀원 확인')+flowStep('2','팀별 집결','팀장과 만나 함께 미션 준비')+'</div><div class="flow-connector" aria-hidden="true">'+icon('arrow')+'</div><section class="flow-feature"><div class="flow-step"><span class="flow-number">3</span><div><b>팀 미션 동시 진행</b><p>4개 미션 · 원하는 순서로 진행</p></div><span class="flow-total">400점</span></div><div class="flow-missions">'+flowMission('walk','정원 탐색','GPS 또는 카페 탐색')+flowMission('photo','AI 상황극 사진','콘셉트 단체사진 한 장')+flowMission('fourcut','우리 조의 인생네컷','네 가지 포즈 · 기념사진')+flowMission('talk','공통점 찾기','카페에서 조용히 대화')+'</div><p class="flow-representative">팀 대표 한 명이 미션 완료 · 각 사진 미션은 팀당 한 장</p></section><div class="flow-connector" aria-hidden="true">'+icon('arrow')+'</div><div class="flow-finish">'+flowStep('4','사진 감상 · 투표','다른 팀 사진에 각자 한 표')+flowStep('5','A/B 결승','1·2위 동점 조만 상의 없이 선택','conditional')+flowStep('6','최종 순위','결과 확인')+'</div><p class="flow-note"><b>사진 투표와 동점 결승은 각자 휴대폰에서 참여합니다.</b> 미션 점수 우선, 동점은 사진 득표수와 A/B 결승으로 결정합니다.</p>';
- }
- function participantGuide({entry=false,previewLink=false}={}){
- return '<section class="panel event-flow" id="event-flow" aria-labelledby="flow-title"><div class="flow-heading"><div><h2 id="flow-title">팀 미션 진행 순서</h2>'+(state?.hostName?'<span class="flow-host">MC '+esc(state.hostName)+' 선생님</span>':'')+'</div>'+(entry?'<a class="flow-jump" href="#team-entry">내 이름 선택 '+icon('arrow')+'</a>':'')+'</div>'+flowBody()+(entry?'<a class="btn full flow-start" href="#team-entry">참가하기 · 내 이름 선택</a>':previewLink?'<a class="btn outline full" href="./?mode=preview">게임 미리 체험하기</a>':'')+'</section>';
- }
- function inGameGuide(open=false){return '<details class="panel flow-in-game" '+(open?'open':'')+'><summary>전체 진행 순서'+(state?.hostName?'<span class="flow-host">MC '+esc(state.hostName)+' 선생님</span>':'')+'</summary>'+flowBody()+'</details>'}
- function joinPage(){
- if(!state.me){if(state.expectedCount&&(state.phase==='lobby'||state.planPublished))return intro()+participantGuide({entry:true})+namePicker();
- return intro()+participantGuide({entry:state.phase==='lobby'})+bar()+'<div class="panel" id="team-entry"><h2>참가 등록</h2>'+(state.phase==='lobby'?'<form id="join" class="form"><label for="name">이름</label><input id="name" maxlength="30" required placeholder="이름을 입력하세요"><p class="small muted">이름과 조 번호는 행사 참가자에게 표시됩니다.</p><button type="submit" class="full">참가하기</button></form>':'<p>참가 등록이 마감되었습니다. MC에게 문의해 주세요.</p><a class="btn secondary full" href="./show.html'+modeQuery+'">전체 화면 보기</a>')+'</div>'}
- const t=state.teams.find(x=>x.number===state.me.number);
- if(!t)return intro()+announcement()+'<div class="panel loading-panel"><b>'+esc(state.me.name)+' 선생님, 참가 확인 완료</b><p>팀 편성이 확정되면 자동으로 내 팀이 표시됩니다.</p><span class="pill">'+state.count+(state.expectedCount?' / '+state.expectedCount:'')+'명 접속</span></div>'+participantGuide();
- return gamePage(t);
- }
- async function joinByName(n){if(busy||!n)return;const old=cred;cred={id:crypto.randomUUID(),token:token()};put('jw-person-'+mode,JSON.stringify(cred),mode==='practice');busy=true;joiningName=n;setStatus('참가 확인 중…');try{await api('join',{name:n});nameSearch='';errorText='';await refresh(true);}catch(e){cred=old;put('jw-person-'+mode,JSON.stringify(old),mode==='practice');setStatus(e.message);await refresh(true);}finally{busy=false;joiningName=''}}
- function bindNameButtons(){document.querySelectorAll('[data-join-name]').forEach(b=>b.onclick=()=>{if(!busy&&confirm(b.dataset.joinName+' 선생님 본인이 맞으신가요?'))joinByName(b.dataset.joinName)})}
- function gardenInfo(){return '<details class="panel garden-info"><summary><b>제이드가든 산책 안내</b></summary><p>숲 속에서 만나는 작은 유럽 · 24개 테마 정원</p><p>토스카나풍 방문객 센터, 영국식 보더가든, 이탈리안 웨딩가든에서 이국적인 분위기를 느껴 보세요. 나무내음길은 우드 칩이 깔린 중심 산책로이고, 숲속바람길은 나무가 무성한 숲길입니다.</p><p class="notice">전체 산책로는 편도 약 40~60분입니다. 이번 연수는 추운 날씨를 고려해 전체 코스를 걷지 않아도 됩니다. 가까운 곳에서 사진을 찍고 카페 등 따뜻한 공간에서 쉬어 주세요. 카페 허니비 코티지, 스튜디오제이드도 이용 가능 여부를 현장에서 확인하세요.</p></details>'}
- function photoActions(srcType,n,canSave=true){
- const attr=srcType==='preview'?'data-local-photo':srcType==='example'?'data-example-photo':'data-view="'+n+'"'+(srcType==='original'?' data-original="1"':'');
- return '<div class="photo-actions"><button class="outline compact" '+attr+'>크게 보기</button>'+(canSave?'<button class="outline compact" '+attr+' data-save="1">사진 저장</button>':'')+'</div>';
- }
- function fourcutCard(t,social=false){const n=t.number,own=state.me?.number===n;return '<article class="poster fc-post"><div class="row between"><h3>'+n+'조 인생네컷</h3>'+(mc?'<span class="pill">'+(t.publicFourcut?'공개':'조·MC 전용')+'</span>':'')+'</div><button class="photo-tap" data-fourcut-view="'+n+'" aria-label="'+n+'조 네컷 확대"><img class="photo" data-fourcut-img="'+n+'" alt="'+n+'조 네컷"></button><div class="photo-actions"><button class="outline compact" data-fourcut-view="'+n+'">크게 보기</button><button class="outline compact" data-fourcut-view="'+n+'" data-save="1">사진 저장</button></div>'+(social?'<div class="fc-social">'+(!mc?'<button type="button" class="outline compact fc-like '+(t.liked?'liked':'')+'" data-fc-like="'+n+'" data-liked="'+(t.liked?'1':'0')+'" aria-pressed="'+!!t.liked+'">'+(t.liked?'♥':'♡')+' 좋아요 '+(t.likes||0)+'</button>':'<b>♥ '+(t.likes||0)+'</b>')+'<div class="fc-comments">'+(t.comments||[]).map(c=>'<div class="fc-comment"><div><b>'+esc(c.name)+'</b> <span>'+esc(c.body)+'</span></div>'+((mc||c.mine)?'<button class="outline compact" data-fc-delete="'+esc(c.id)+'" data-number="'+n+'" aria-label="댓글 삭제">삭제</button>':'')+'</div>').join('')+'</div>'+(!mc?'<form class="fc-comment-form" data-fc-comment="'+n+'"><input name="body" maxlength="200" placeholder="따뜻한 댓글을 남겨주세요" aria-label="'+n+'조 사진 댓글" required><button type="submit" class="compact">등록</button></form>':'')+'</div>':'')+((mc||own)&&t.publicFourcut?'<button class="outline compact" data-fc-hide="'+n+'">전체 갤러리에서 숨기기</button>':'')+'</article>'}
- function ownFourcut(t){return t?.hasFourcut?'<section class="panel fc-gallery"><h2>우리 조 인생네컷</h2>'+fourcutCard(t,t.publicFourcut===true)+'</section>':''}
- function publicFourcuts(){const ts=state.teams.filter(t=>t.publicFourcut);return '<section class="panel fc-gallery"><h2>한영외고 인생네컷 갤러리</h2><p class="small muted">함께 찍은 순간에 좋아요와 댓글을 남겨 보세요. 미션 순위와는 별개입니다.</p>'+(ts.length?'<div class="grid">'+ts.map(t=>fourcutCard(t,true)).join('')+'</div>':'<p class="muted">전체 공개에 동의한 사진이 이곳에 표시됩니다.</p>')+'</section>'}
- function fourcutPanel(t){return '<section class="panel"><div class="row between"><h2>우리 조의 인생네컷</h2><span class="pill">'+(t.done.includes('fourcut')?'완료 · +100점':'100점')+'</span></div><p>팀원들과 네 가지 포즈를 찍고 한영외고 연수 기념 프레임으로 완성하세요. 대표 한 명만 제출하면 됩니다.</p>'+(t.done.includes('fourcut')?ownFourcut(t):'<button type="button" id="open-fourcut" class="full">네컷 사진관 열기</button>')+'</section>'}
- function mcFourcut(){return '<section class="panel fc-gallery"><h2>인생네컷 갤러리 · MC 관리</h2><p class="small muted">'+state.teams.filter(t=>t.hasFourcut).length+' / '+state.teams.length+'조 제출 · 공개 사진 및 댓글을 관리합니다.</p><div class="grid">'+state.teams.filter(t=>t.hasFourcut).map(t=>fourcutCard(t,true)).join('')+'</div></section>'}
- function ownPhoto(t){
- if(!t?.ownPhoto)return '';
- return '<section class="panel own-photo"><h2>'+ (previewMode?'체험 제출 사진':'우리 조 제출 사진') +'</h2><button class="photo-tap" data-view="'+t.number+'" data-original="1" aria-label="우리 조 제출 사진 크게 보기"><img class="photo" data-img="'+t.number+'" data-original="1" alt="우리 조 제출 사진"></button>'+photoActions('original',t.number)+'</section>';
- }
- function missionPanel(t,onlyPhoto=false){
- const completed=t.done.includes('photo');
- const photoCard='<section class="panel photo-mission"><div class="row between"><h2>AI 상황극 사진</h2><span class="pill '+(completed?'done-pill':'')+'">'+(completed?'완료':'100점')+'</span></div><div class="theme"><h3>'+esc(t.theme[0])+'</h3><p>'+esc(t.theme[1])+'</p></div>'+
- (completed?'<p class="success">✓ 사진 미션 완료</p>'+(t.hasPhoto?'<p class="small muted">준비된 결과는 공개 단계에서 확인할 수 있습니다.</p>':'')+ownPhoto(t)+(t.shared?'<button id="withdraw" class="outline compact">사진 공개 취소</button>':''):
- '<div class="shoot-tips"><b>촬영 팁</b><ul><li>조원 모두의 얼굴과 표정이 보이게 촬영해 주세요.</li><li>가로 구도를 권장하며 다른 손님은 사진에 나오지 않게 해 주세요.</li><li>콘셉트에 맞는 표정과 포즈를 취해 주세요.</li></ul></div><details class="example-details"><summary>단체사진 구도 예시 보기</summary><button class="photo-tap" data-example-photo aria-label="단체사진 예시 확대"><img class="photo" src="./poses.webp" alt="겨울 정원에서 찍은 단체사진 구도 예시 네 가지"></button>'+photoActions('example',0)+'<p class="small muted">구도 참고용입니다. 우리 조 콘셉트에 맞게 포즈를 응용하세요.</p></details>'+
- '<div class="form">'+(previewMode?'<p class="small muted">체험 모드에서는 AI 생성 없이 사진 선택·확대·제출·저장을 연습합니다.</p>':'')+'<div class="file-actions"><label class="upload">사진 촬영<input type="file" id="mission-camera" accept="image/*" capture="environment"></label><label class="upload">앨범에서 선택<input type="file" id="mission-photo" accept="image/*"></label></div>'+(previewMode?'<button type="button" id="sample-photo" class="outline full">체험용 예시 사진 선택</button>':'')+'<div id="photo-preview-wrap" hidden><button class="photo-tap" data-local-photo aria-label="선택 사진 크게 보기"><img id="preview" class="photo" alt="선택한 제출 사진"></button>'+photoActions('preview',0)+'</div><fieldset class="photo-consent"><legend>사진 동의 확인</legend><label class="check"><input type="checkbox" id="consent">'+(previewMode?'체험 사진을 기기에서 열고 저장하는 데 동의합니다.':'촬영·서버 저장 및 우리 조원의 열람·저장에 모두 동의합니다.')+'</label>'+(previewMode?'':'<label class="check"><input type="checkbox" id="aiConsent">OpenAI 이미지 편집에 동의합니다. (선택)</label><label class="check"><input type="checkbox" id="shared">결과 사진의 참가자 공개 및 저장에 동의합니다. (선택)</label>')+'</fieldset><button id="submitPhoto" class="full">사진 제출</button><button id="skipPhoto" class="outline full">사진 없이 미션 완료</button></div>')+'</section>';
- if(onlyPhoto)return photoCard;
- const other=[['walk','정원 감상','짧은 산책 또는 카페 창가에서 정원 감상'],['talk','조원과 대화','취미나 좋아하는 음식 나누기']];
- return '<div class="row between mission-heading"><h2>미션</h2><span class="muted small">'+t.done.length+'/4 완료</span></div>'+photoCard+'<div class="panel"><h2>함께하는 미션</h2>'+other.map(([id,title,desc])=>'<div class="other-mission"><div><b>'+title+'</b><p class="small muted">'+desc+'</p></div>'+(t.done.includes(id)?'<span class="success">완료</span>':'<button class="outline compact" data-mission="'+id+'">완료</button>')+'</div>').join('')+'</div>';
- }
- function tiePanel(participant=false){
- const t=state.tiebreak;if(!t)return '';const open=t.status==='open';const last=t.last;
- return '<section class="panel tie"><div class="row between"><span class="pill">동점 결승 · '+t.targets.map(n=>n+'조').join(' · ')+'</span><span class="small muted">'+t.round+'라운드</span></div><h2>우리 조는 얼마나 통할까?</h2><p>🤫 상의 금지! 동점 조만 각자 휴대폰으로 동시에 A 또는 B를 선택합니다.</p>'+
- (open?'<div class="row between"><b>답변 '+t.answered+'/'+t.total+'명</b><span id="tie-timer" class="bigtime">--초</span></div><h3>'+esc(t.question[0])+'</h3>'+(participant&&t.eligible&&!t.myAnswered?'<div class="ab-grid"><button data-answer="A" class="ab a"><b>A</b>'+esc(t.question[1])+'</button><button data-answer="B" class="ab b"><b>B</b>'+esc(t.question[2])+'</button></div>':'<div class="ab-grid"><div class="ab a"><b>A</b>'+esc(t.question[1])+'</div><div class="ab b"><b>B</b>'+esc(t.question[2])+'</div></div><div class="notice">'+(t.myAnswered?'✓ 선택 완료! 다른 선생님의 응답을 기다려 주세요.':participant?'이번 결승 대상이 아닙니다. 결과를 기다려 주세요.':'응답 마감까지 선택은 공개되지 않습니다.')+'</div>'):'<div class="notice">'+(t.status==='waiting'?'사진 투표까지 동점인 조의 결승입니다. MC의 시작을 기다려 주세요.':'아직 1·2위 동점입니다. 다음 문제를 준비합니다.')+'</div>')+
- (last&&!open?'<div class="panel"><h3>직전 라운드 결과</h3>'+Object.entries(last.scores).map(([n,r])=>'<div class="rank"><b>'+n+'조</b><span>A '+r.a+' / B '+r.b+' / '+r.total+'명</span><b class="score">'+r.points+'점</b></div>').join('')+'</div>':'')+
- '<p class="small muted">전원 일치 100점 · 80% 이상 일치 30점 · 과반 일치 10점 · 그 외 0점. 미응답은 불일치로 계산합니다. 동점이 남으면 다음 라운드를 진행합니다.</p></section>';
- }
- function winners(){const ts=state.teams;if(!ts.length)return '';const top=ts.filter(t=>t.rank===1),second=ts.filter(t=>t.rank===2);const tied=top.length>1||second.length>1;return '<div class="winner"><div>🏆 최종 결과</div><h2>'+top.map(t=>t.number+'조').join(' · ')+'</h2><p>1위 '+top[0].score+'점 · '+top[0].votes+'표</p>'+(second.length?'<p>2위 '+second.map(t=>t.number+'조').join(' · ')+'</p>':'')+(state.tiebreak?.status==='done'?'<p>✓ A/B 텔레파시 결승으로 시상 순위 확정</p>':'')+(tied?'<p>지난 연습의 동점 기록입니다.</p>':'')+'</div>'}
- function gallery(participant){const ts=state.teams.filter(t=>t.publicPhoto);const voting=participant&&state.phase==='vote'&&state.me?.number!=null;return '<div class="panel"><h2>'+(state.phase==='vote'?'사진 인기투표':'사진 상영회')+'</h2>'+(voting?'<p>'+(state.me.votedFor?'✓ '+state.me.votedFor+'조에 투표했습니다.':'가장 재미있는 사진 한 장을 골라 주세요. 우리 조에는 투표할 수 없습니다.')+'</p>':state.phase==='vote'?'<p>각자 등록한 휴대폰에서 투표합니다. 현재 '+state.voteCount+'명 투표 완료.</p>':'')+(ts.length?'<div class="grid">'+ts.map(t=>'<article class="poster"><h3>'+t.number+'조 · '+esc(t.theme[0])+'</h3><button class="photo-tap" data-view="'+t.number+'" aria-label="'+t.number+'조 사진 확대"><img class="photo" data-img="'+t.number+'" alt="'+t.number+'조 사진"></button>'+photoActions('result',t.number,mc||t.downloadAllowed)+'<div class="small muted">'+(t.kind==='ai'?'AI 생성 결과':t.kind==='manual'?'외부 편집 결과':t.kind==='sample'?'연습용 예시':'현장 원본')+'</div>'+(voting?'<button class="full" data-vote="'+t.number+'" '+(state.me.votedFor||state.me.number===t.number?'disabled':'')+'>'+(state.me.votedFor===t.number?'투표 완료':state.me.number===t.number?'우리 조':t.number+'조에 한 표')+'</button>':'')+(mc?'<button class="outline full" data-hide-public="'+t.number+'">공개 사진 숨기기</button>':'')+(state.phase==='results'?'<p class="score">'+t.votes+'표</p>':'')+'</article>').join('')+'</div>':'<p class="muted">공개에 동의하고 MC가 확인한 사진이 표시됩니다.</p>')+'</div>'}
- function screenPage(){return hero(state.phase==='results'?(tieActive()?'동점 결승':'최종 순위'):state.phase==='drawn'?'조 추첨 결과':state.phase==='vote'?'어떤 사진이 가장 재미있나요?':state.phase==='reveal'?'AI 사진 상영회':'제이드가든 팀 미션',(state.hostName?'MC '+esc(state.hostName)+' 선생님 · ':'')+'진행 순서를 함께 확인하세요.')+bar()+stage()+announcement()+'<div class="row"><button id="fullscreen" class="secondary">전체 화면</button></div>'+(state.phase==='lobby'?'<div class="panel"><div class="stat">'+state.count+'명</div><p>참가 등록 중 · 각자의 휴대폰에서 게임 페이지에 접속하세요.</p></div>':state.phase==='drawn'?teamCards():state.phase==='play'?timer()+rankList(): (state.phase==='results'?(tieActive()?tiePanel(false):winners()):'')+gallery(false)+rankList(state.phase==='results'&&!tieActive()));}
+ const mine=()=>state.teams.find(t=>t.number===state.me?.number),byNumber=()=>[...state.teams].sort((a,b)=>a.number-b.number);
+ const now=()=>Date.now()+offset;
+ const MISSIONS={
+  walk:{title:'정원 탐색',text:'겨울 정원에서 작은 유럽을 찾아보세요',meta:'GPS 또는 카페 · 약 5분'},
+  photo:{title:'AI 상황극 사진',text:'우리 조만의 영화 같은 한 장면',meta:'단체사진 1장 · 약 10분'},
+  fourcut:{title:'우리 조의 인생네컷',text:'네 가지 포즈로 남기는 기념사진',meta:'네 컷 촬영 · 약 5분'},
+  talk:{title:'공통점 찾기',text:'알고 보면 닮은 우리, 뜻밖의 공통점',meta:'대화 · 약 5분'}
+ };
 
- function syncPlan(){if(!state?.teamPlan)return;const sig=JSON.stringify(state.teamPlan);if(!teamDraft||sig!==planSignature){teamDraft=state.teamPlan.map(x=>({...x}));planSignature=sig;const max=Math.max(0,...teamDraft.map(x=>x.number||0));if(max)teamCount=max;}}
- function draftGroups(){return Array.from({length:teamCount},(_,i)=>({number:i+1,members:(teamDraft||[]).filter(x=>x.included&&x.number===i+1)}))}
- function fixCaptains(){for(const g of draftGroups()){const leader=g.members.find(x=>x.captain)||g.members[0];for(const x of g.members)x.captain=x===leader}for(const x of teamDraft||[])if(!x.included)x.captain=false;}
- function teamPlanPanel(){
- syncPlan();const p=teamDraft||[],assigned=p.some(x=>x.included&&x.number!=null),active=p.filter(x=>x.included),groups=draftGroups(),unassigned=active.filter(x=>!x.number||x.number>teamCount);
- const ready=assigned&&!unassigned.length&&groups.every(g=>g.members.length&&g.members.filter(x=>x.captain).length===1);
- const move=x=>'<select aria-label="'+esc(x.name)+' 조 선택" data-move="'+esc(x.name)+'"><option value="">미배정</option>'+groups.map(g=>'<option value="'+g.number+'" '+(x.number===g.number?'selected':'')+'>'+g.number+'조</option>').join('')+'</select>';
- const row=x=>'<div class="plan-person"><b>'+esc(x.name)+'</b>'+move(x)+'<button class="outline compact" data-exclude="'+esc(x.name)+'" '+(state.roster.some(r=>r.name===x.name)?'disabled title="이미 접속한 참가자"':'')+'>불참</button></div>';
- return '<section class="plan-wrap"><div class="plan-intro"><div><h3>팀 편성</h3><p class="small muted">전체 예정 명단으로 편성합니다. 이름에서 성별·연령을 추정하지 않습니다. 필요하면 선생님이 골고루 조정해 주세요.</p></div><span class="pill">'+active.length+'명 · '+teamCount+'개 조</span></div><div class="form"><label for="team-count">조 개수</label><select id="team-count">'+[4,5,6,7,8].map(n=>'<option '+(n===teamCount?'selected':'')+' value="'+n+'">'+n+'개 조</option>').join('')+'</select><button id="plan-auto" class="full">무작위 균등 편성'+(assigned?' 다시 하기':'')+'</button></div>'+
- (assigned||unassigned.length&&p.some(x=>x.number!==null)?'<div class="plan-grid">'+groups.map(g=>'<article class="plan-team"><div class="row between"><h3>'+g.number+'조</h3><span class="pill">'+g.members.length+'명</span></div>'+(g.members.length?'<label class="plan-lead">팀장<select data-captain="'+g.number+'" aria-label="'+g.number+'조 팀장">'+g.members.map(x=>'<option value="'+esc(x.name)+'" '+(x.captain?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label>'+g.members.map(row).join(''):'<p class="muted small">조원을 배정하세요.</p>')+'</article>').join('')+'</div>':'<p class="small muted">먼저 균등 편성을 실행한 뒤 팀장과 조원을 수정하세요.</p>')+
- (unassigned.length&&assigned?'<div class="panel"><h3>미배정 '+unassigned.length+'명</h3>'+unassigned.map(row).join('')+'</div>':'')+
- (p.some(x=>!x.included)?'<div class="panel"><h3>불참 처리</h3>'+p.filter(x=>!x.included).map(x=>'<div class="row between"><span>'+esc(x.name)+'</span><button class="outline compact" data-include="'+esc(x.name)+'">참가로 변경</button></div>').join('')+'</div>':'')+
- (assigned?'<div class="plan-controls"><button id="plan-save" class="outline full" '+(!ready?'disabled':'')+'>편성 임시 저장</button><button id="plan-publish" class="full" '+(!ready?'disabled':'')+'>팀 편성 확정 · 참가자에게 공개</button></div><p class="small muted">확정하면 참가자가 본인 이름을 선택했을 때 팀을 확인할 수 있습니다. 확정 후에는 편성을 바꿀 수 없습니다.</p>':'')+'</section>';
+ // ---------- images: fetched once, then reused across redraws ----------
+ const images=new Map(),pending=new Map();
+ const key=it=>it.kind+':'+it.n+':'+(it.v||'');
+ function getImage(it){
+  const k=key(it);if(images.has(k))return Promise.resolve(images.get(k));
+  if(!pending.has(k))pending.set(k,api(it.kind==='fourcut'?'fourcut-image':'image',{number:it.n,original:it.kind==='original'}).then(r=>{const blob=JadeSave.toBlob(r.jpeg),v={blob,url:URL.createObjectURL(blob),canSave:r.canSave};images.set(k,v);return v}).finally(()=>pending.delete(k)));
+  return pending.get(k);
  }
- function mcPage(){
- let controls='';
- if(state.phase==='lobby')controls='<div class="form"><label for="size">희망 조별 인원</label><select id="size"><option>4</option><option selected>5</option><option>6</option></select><p>현재 접속한 인원에 맞춰 비슷한 인원으로 무작위 편성합니다. 28명이면 5명 기준 6조(4~5명)입니다.</p><button id="draw" class="full" '+(state.count<2?'disabled':'')+'>랜덤 추첨 실행</button></div><div class="roster">'+state.roster.map(p=>'<span>'+esc(p.name)+'</span>').join('')+'</div>';
- if(state.phase==='lobby'&&mode==='field'&&state.teamPlan?.length)controls=teamPlanPanel()+'<div class="notice"><b>참가 현황 '+state.count+' / '+state.expectedCount+'명</b><p>미접속 '+(state.missingNames||[]).length+'명</p><div class="roster">'+(state.missingNames||[]).map(n=>'<span>'+esc(n)+'</span>').join('')+'</div></div><details><summary>현장 명단 추가</summary><form id="roster-add" class="form"><label for="extra-name">추가 참가자 이름</label><input id="extra-name" maxlength="30" required><button class="outline">명단 추가</button></form></details>';
- if(state.phase==='drawn')controls='<div class="notice">팀 편성 완료'+(state.planPublished?' · 참가자 이름 선택 즉시 팀 확인. 현재 '+state.count+' / '+state.expectedCount+'명 접속':'')+'</div><div class="form"><label for="minutes">미션 시간(분)</label><input id="minutes" type="number" min="5" max="120" value="30"><button data-phase="play" class="full">미션 시작</button></div>'+teamCards();
- if(state.phase==='play')controls=timer()+'<button data-phase="reveal" class="full">미션 종료 · 사진 공개</button><p class="small muted">모든 조의 사진이 도착하는 동안 AI 작업을 병렬로 진행할 수 있습니다. 승인한 사진만 공개됩니다.</p>';
- if(state.phase==='reveal')controls='<button data-phase="vote" class="full">참가자 투표 시작</button>';
- if(state.phase==='vote')controls='<button data-phase="results" class="full">투표 마감 · 동점 확인</button>';
- if(state.phase==='results')controls=tieActive()?(['waiting','between'].includes(state.tiebreak.status)?'<button id="tie-start" class="full">A/B 결승 '+state.tiebreak.round+'라운드 시작 (25초)</button>':'<div class="notice">동점 조들이 동시에 선택 중 · 전원 응답 또는 25초 경과 시 자동 집계</div>'):'<div class="success">✓ 1·2등 확정</div>';
- let photos='';
- if(['drawn','play'].includes(state.phase)){photos='<div class="panel"><h2>AI 사진 작업</h2><p class="small muted">'+(state.apiReady?'OpenAI API 키 설정됨 · 조별 병렬 생성 가능':'OpenAI API 키 미설정 · 원본 공개 또는 외부 편집 결과 업로드 가능')+'</p>'+((state.apiReady&&state.phase==='play'&&(practice||mode==='field'))?'<button class="full" id="batch-ai">동의한 모든 조 AI 사진 동시에 생성</button><p class="small muted">유료 요청입니다. 연습은 원본 사용으로도 전체 흐름을 테스트할 수 있습니다.</p>':'')+'<div class="grid">'+state.teams.map(t=>'<article class="poster"><h3>'+t.number+'조 · '+esc(t.theme[0])+'</h3><p class="small">'+(t.hasPhoto?'사진 제출 완료':'사진 없음')+' · '+(t.approved?'공개 승인됨':t.generation==='running'?'생성 중':t.generation==='failed'?'생성 실패':t.hasResult?'결과 준비됨':'대기')+'</p>'+(t.hasPhoto?'<button class="secondary full" data-view="'+t.number+'" data-original="1">원본 확인</button>':'')+(t.hasResult?'<button class="secondary full" data-view="'+t.number+'">결과 확인</button>':'')+(t.hasPhoto&&t.shared?'<div class="row" style="margin:9px 0">'+((mode==='field'||practice)&&state.apiReady&&state.phase==='play'&&t.aiConsent&&t.attempts<(practice?1:2)&&t.generation!=='running'&&!t.approved?'<button data-generate="'+t.number+'" '+(preparing.has(t.number)?'disabled':'')+'>AI 생성 ('+t.attempts+'/'+(practice?1:2)+')</button>':'')+(t.generation==='running'?'<button class="outline" data-recover="'+t.number+'">5분 이상 멈춤 복구</button>':'<button class="outline" data-prepare="'+t.number+'" data-choice="original">원본 사용</button><label class="upload small">외부 편집 사진<input type="file" accept="image/*" data-manual="'+t.number+'"></label>')+'</div>':'')+(t.hasResult&&t.shared&&t.generation!=='running'?'<button class="full '+(t.approved?'outline':'')+'" data-prepare="'+t.number+'" data-choice="'+(t.approved?'hide':'approve')+'">'+(t.approved?'공개 승인 취소':'공개 승인')+'</button>':'')+(t.hasPhoto&&!t.shared?'<p class="small muted">전체 공개 동의 없음</p>':'')+'</article>').join('')+'</div></div>'}
- return hero('MC 진행실',state.hostName?esc(state.hostName)+' 선생님 · 진행 MC':'')+bar()+stage()+'<div class="panel"><div class="row between"><h2>'+phaseTitle()+'</h2><a class="btn secondary" target="_blank" rel="noopener" href="./show.html'+modeQuery+'">대형 화면 열기</a></div>'+controls+'</div>'+photos+mcFourcut()+'<details class="panel"><summary>전체 안내 보내기</summary><form id="announce" class="form"><label for="message">전체 참가자에게 표시할 문구</label><textarea id="message" maxlength="180" rows="2" placeholder="예: 다른 조를 만나 반갑게 인사해 주세요!">'+esc(state.announcement)+'</textarea><button class="secondary">안내 보내기 / 수정</button></form></details>'+(state.phase==='results'?(tieActive()?tiePanel(false):winners()):'')+(['reveal','vote','results'].includes(state.phase)?gallery(false):'')+rankList(state.phase==='results'&&!tieActive())+'<button id="logout" class="outline">로그아웃</button>';
+ const img=(it,alt)=>{const hit=images.get(key(it));return '<img alt="'+esc(alt)+'" '+(hit?'src="'+hit.url+'"':'data-load="'+esc(JSON.stringify(it))+'"')+'>'};
+ const watcher='IntersectionObserver' in window?new IntersectionObserver(list=>list.forEach(e=>{if(e.isIntersecting){watcher.unobserve(e.target);fill(e.target)}}),{rootMargin:'300px'}):null;
+ function fill(el){getImage(JSON.parse(el.dataset.load)).then(v=>{el.src=v.url},()=>{el.alt='사진을 불러오지 못했습니다';el.classList.add('failed')})}
+ const loadImages=el=>$$('[data-load]:not([src])',el).forEach(x=>watcher?watcher.observe(x):fill(x));
+
+ // ---------- entrance ----------
+ const cover=(extra='')=>'<section class="cover"><img src="./garden.webp" alt="눈 내린 유럽풍 정원과 온실 일러스트"><div class="cover-text"><p class="kicker">Hanyoung Winter Retreat 2027</p><h1>제이드가든의<br>겨울 산책</h1><p>한영외고 선생님들이 함께하는<br>네 가지 팀 미션</p>'+extra+'</div></section>';
+ function openInBrowser(){
+  if(!JadeSave.inApp||preview)return '';
+  return '<section class="card browser-tip"><b>카메라와 사진 저장을 위해</b><p>'+(JadeSave.iOS?'Safari':'Chrome')+'에서 여는 것을 권합니다. 이름을 고르기 전에 눌러 주세요.</p>'+(JadeSave.kakao||!JadeSave.iOS?'<button class="btn gold full" data-act="external">'+(JadeSave.iOS?'Safari':'Chrome')+'에서 열기</button>':'<p>화면의 ··· 또는 공유 버튼에서 ‘Safari로 열기’를 선택하세요.</p>')+'</section>';
  }
- function render(){const previousName=$('#name')?.value;['consent','aiConsent','shared'].forEach(id=>{const cb=document.getElementById(id);if(cb)consentDraft[id]=cb.checked});if(!mc&&!show&&state?.me?.number!=null){document.body.classList.add('game-app');if(!lastPhase&&(state.phase==='vote'||state.phase==='reveal'))activeTab='photos';else if(!lastPhase&&state.phase==='results')activeTab='ranks';if(lastPhase&&lastPhase!==state.phase){activeMission='';activeTab=state.phase==='reveal'||state.phase==='vote'?'photos':state.phase==='results'?'ranks':'missions'}lastPhase=state.phase;}else{document.body.classList.remove('game-app');lastPhase='';}const openDetails=[...root.querySelectorAll('details[open]')].map(x=>x.querySelector('summary')?.textContent);epoch++;root.innerHTML=head()+'<main class="'+(mc||show?'wide':'')+'">'+(!state?login():mc?mcPage():show?screenPage():joinPage())+'<p id="status" class="status" role="status">'+esc(errorText)+'</p><footer class="foot">'+(state&&!previewMode&&practice&&!mc&&!show&&state.me?'<button id="demo-person" class="outline">다른 연습 참가자</button>':'')+(state&&!mc&&!previewMode&&!invited?'<button id="change-code" class="outline" style="margin-left:8px;min-height:36px;padding:6px 10px;font-size:13px">코드 바꾸기</button>':'')+'</footer></main>';root.querySelectorAll('details').forEach(x=>{if(openDetails.includes(x.querySelector('summary')?.textContent))x.open=true});bind();if(previousName&&$('#name')&&[...($('#name').options||[])].some(o=>o.value===previousName))$('#name').value=previousName;if(photo&&$('#preview')){$('#preview').src=photo;$('#photo-preview-wrap').hidden=false;}['consent','aiConsent','shared'].forEach(id=>{const cb=document.getElementById(id);if(cb)cb.checked=!!consentDraft[id]});updateClock();loadImages();}
- function loadImages(){const e=epoch;document.querySelectorAll('[data-fourcut-img]').forEach(async img=>{const n=Number(img.dataset.fourcutImg),k=mode+':fourcut:'+n;try{let src=loaded.get(k);if(!src){src=(await api('fourcut-image',{number:n})).jpeg;loaded.set(k,src)}if(e===epoch&&img.isConnected)img.src=src}catch{if(img.isConnected)img.alt='네컷을 불러오지 못했습니다.'}});document.querySelectorAll('[data-img]').forEach(async img=>{const n=Number(img.dataset.img),original=img.dataset.original==='1',k=mode+':'+n+':'+original;try{let src=loaded.get(k);if(!src){const v=await api('image',{number:n,original});src=v.jpeg;loaded.set(k,src)}if(e===epoch&&img.isConnected)img.src=src;}catch{if(img.isConnected)img.alt='사진을 불러오지 못했습니다.'}})}
- async function refresh(force=false){if(previewMode){if(force)render();return;}if(refreshing){if(force)setTimeout(()=>refresh(true),250);return;}if((!mc&&!code)||(mc&&!admin))return;if(!force&&(busy||document.activeElement?.matches('input,textarea,select')||selectingPhoto||document.querySelector('dialog[open]')))return;refreshing=true;try{const v=await api('status');accessPending=false;const {serverTime,...rest}=v;const next=JSON.stringify(rest);state=v;if(force||lastJSON!==next){lastJSON=next;render();}}catch(e){if(e.status===401){state=null;accessPending=false;if(mc)admin='';else{code='';if(invited){put('jade-world-invite-v1','');invited=false;}}render();setStatus(e.message)}else{accessPending=false;if(!state)render();setStatus(e.message)}}finally{refreshing=false}}
- async function action(a,data={},msg=''){if(busy)return;busy=true;setStatus('처리 중…');const btn=document.activeElement;if(btn?.tagName==='BUTTON')btn.disabled=true;try{await api(a,data);errorText=msg;if(a.startsWith('plan-')){teamDraft=null;planSignature='';}if(a==='mission'){if(data.mission==='photo'){photo=null;['consent','aiConsent','shared'].forEach(id=>{const cb=document.getElementById(id);if(cb)cb.checked=false});consentDraft={};}activeMission='';activeTab='missions';}await refresh(true);if(a==='mission')window.scrollTo(0,0);}catch(e){setStatus(e.message);if(btn?.isConnected)btn.disabled=false;}finally{busy=false}}
- async function compress(file){if(!file||file.size>35*1024*1024)throw Error('사진을 선택하거나 크기를 줄여 주세요.');const u=URL.createObjectURL(file);try{const img=new Image();img.src=u;await img.decode();const c=document.createElement('canvas'),s=Math.min(1,1200/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);let data=c.toDataURL('image/jpeg',.76);if(data.length>1200000)data=c.toDataURL('image/jpeg',.55);if(data.length>1200000)throw Error('사진 크기가 너무 큽니다.');return data;}finally{URL.revokeObjectURL(u)}}
- function bind(){
- $('#open-fourcut')?.addEventListener('click',()=>JadeFourcut.open(state.me.number,async (jpeg,shared)=>{await api('mission',{mission:'fourcut',jpeg,consent:true,shared});errorText='인생네컷 제출 완료! +100점';activeTab='missions';activeMission='';await refresh(true);window.scrollTo(0,0)},{preview:previewMode}));
- document.querySelectorAll('[data-fc-like]').forEach(b=>b.onclick=()=>action('fourcut-like',{number:+b.dataset.fcLike,liked:b.dataset.liked!=='1'}));
- document.querySelectorAll('[data-fc-comment]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const input=f.elements.body;const body=input.value.trim();if(body)action('fourcut-comment',{number:+f.dataset.fcComment,body},'댓글을 등록했습니다.')});
- document.querySelectorAll('[data-fc-delete]').forEach(b=>b.onclick=()=>{if(confirm('이 댓글을 삭제할까요?'))action('fourcut-comment-delete',{number:+b.dataset.number,commentId:b.dataset.fcDelete})});
- document.querySelectorAll('[data-fc-hide]').forEach(b=>b.onclick=()=>{if(confirm('전체 갤러리에서 이 사진을 숨길까요?')){loaded.clear();action('fourcut-hide',{number:+b.dataset.fcHide})}});
- document.querySelectorAll('[data-fourcut-view]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const n=+b.dataset.fourcutView,v=await api('fourcut-image',{number:n}),title=n+'조 인생네컷',name='jade-team-'+n+'-fourcut.jpg';if(b.dataset.save==='1')JadePhoto.download(v.jpeg,name);else JadePhoto.open({src:v.jpeg,title,name,canSave:v.canSave})}catch(e){setStatus(e.message)}finally{b.disabled=false}});
-
- document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;activeMission='';errorText='';render();window.scrollTo(0,0)});
- document.querySelectorAll('[data-quest]').forEach(b=>b.onclick=()=>openQuest(b.dataset.quest));
- document.querySelectorAll('[data-back-quests]').forEach(b=>b.onclick=()=>{activeMission='';errorText='';render();window.scrollTo(0,0)});
- $('#check-gps')?.addEventListener('click',handleGPS);
- $('#cafe-route')?.addEventListener('click',()=>{walkRoute='cafe';gpsState='카페 탐색 미션이 열렸습니다.';render()});
- $('#preview-reset')?.addEventListener('click',()=>{if(confirm('체험 미션 진행을 초기화할까요?')){state=makePreview();photo=null;previewPhoto=null;previewFourcut=null;loaded.clear();['consent','aiConsent','shared'].forEach(id=>{const cb=document.getElementById(id);if(cb)cb.checked=false});consentDraft={};activeTab='missions';activeMission='';walkRoute='';gpsState='';errorText='';render();window.scrollTo(0,0)}});
-
- $('#login')?.addEventListener('submit',async e=>{e.preventDefault();const v=$('#code').value.trim();if(mc){admin=v;put('jade-world-admin-v1',v,true)}else{code=v.toUpperCase();invited=false;put('jade-world-invite-v1','');put('jade-world-event-v1',code)}errorText='';await refresh(true);});
- $('#join')?.addEventListener('submit',e=>{e.preventDefault();joinByName($('#name')?.value.trim())});
- $('#name-search')?.addEventListener('input',e=>{nameSearch=e.target.value;$('#name-grid').innerHTML=nameButtons((state.availableNames||[]).filter(n=>n.includes(nameSearch.trim())));bindNameButtons()});bindNameButtons();
- $('#team-count')?.addEventListener('change',e=>{const next=+e.target.value;if(teamDraft?.some(x=>x.included&&x.number>next)&&!confirm('조 개수를 줄이면 일부 조원이 미배정 상태가 됩니다. 계속할까요?')){e.target.value=teamCount;return;}teamCount=next;for(const x of teamDraft||[])if(x.included&&x.number>teamCount){x.number=null;x.captain=false}fixCaptains();render()});
- $('#plan-auto')?.addEventListener('click',()=>{if(!confirm('현재 참가 예정 명단을 무작위로 균등 편성할까요? 기존 임시 편성은 새로 구성됩니다.'))return;action('plan-auto',{teams:teamCount},'임시 편성이 완료되었습니다. 팀장과 팀원을 조정해 주세요.')});
- document.querySelectorAll('[data-move]').forEach(sel=>sel.onchange=()=>{const x=teamDraft.find(x=>x.name===sel.dataset.move);x.number=sel.value?+sel.value:null;x.captain=false;fixCaptains();render()});
- document.querySelectorAll('[data-captain]').forEach(sel=>sel.onchange=()=>{for(const x of teamDraft)if(x.included&&x.number===+sel.dataset.captain)x.captain=x.name===sel.value;render()});
- document.querySelectorAll('[data-exclude]').forEach(b=>b.onclick=()=>{if(!confirm(b.dataset.exclude+' 선생님을 불참으로 표시할까요? 확정 전 다시 참가로 변경할 수 있습니다.'))return;const x=teamDraft.find(x=>x.name===b.dataset.exclude);x.included=false;x.captain=false;x.number=null;fixCaptains();render()});
- document.querySelectorAll('[data-include]').forEach(b=>b.onclick=()=>{const x=teamDraft.find(x=>x.name===b.dataset.include),g=draftGroups().sort((a,b)=>a.members.length-b.members.length)[0];x.included=true;x.number=g.number;fixCaptains();render()});
- $('#plan-save')?.addEventListener('click',()=>action('plan-save',{plan:teamDraft},'임시 편성을 저장했습니다.'));
- $('#plan-publish')?.addEventListener('click',()=>{const counts=draftGroups().map(g=>g.members.length).join(' / ');if(confirm('팀별 인원 '+counts+'명으로 편성을 확정할까요? 확정 후에는 참가자에게 팀이 공개됩니다.'))action('plan-publish',{plan:teamDraft},'팀 편성을 확정했습니다.')});
- document.querySelectorAll('[data-mission]').forEach(b=>b.onclick=()=>{if(confirm('조원들과 함께 미션을 끝냈나요?'))action('mission',{mission:b.dataset.mission},'미션 완료! +100점')});
- async function selectPhoto(e){if(!e.target.files?.[0]||selectingPhoto)return;selectingPhoto=true;try{photo=await compress(e.target.files[0]);$('#preview').src=photo;$('#photo-preview-wrap').hidden=false;setStatus('사진이 준비되었습니다.');}catch(e){setStatus(e.message)}finally{selectingPhoto=false}}
- $('#sample-photo')?.addEventListener('click',async()=>{if(selectingPhoto)return;selectingPhoto=true;try{const r=await fetch('./poses.webp');if(!r.ok)throw Error('예시 사진을 불러오지 못했습니다.');photo=await compress(await r.blob());if($('#preview')){$('#preview').src=photo;$('#photo-preview-wrap').hidden=false;}setStatus('체험용 예시 사진이 준비되었습니다.');}catch(e){setStatus(e.message)}finally{selectingPhoto=false}});
- $('#mission-photo')?.addEventListener('change',selectPhoto);$('#mission-camera')?.addEventListener('change',selectPhoto);
- document.querySelectorAll('[data-local-photo],[data-example-photo]').forEach(b=>b.onclick=()=>{try{const example=b.hasAttribute('data-example-photo'),src=example?'./poses.webp':photo;if(!src)return setStatus('사진을 먼저 선택해 주세요.');const title=example?'단체사진 구도 예시':'제출할 사진',name=example?'jade-world-pose-guide.webp':'jade-world-photo.jpg';if(b.dataset.save==='1')JadePhoto.download(src,name);else JadePhoto.open({src,title,name});}catch(e){setStatus(e.message)}});
-
- $('#submitPhoto')?.addEventListener('click',()=>{if(!photo)return setStatus('사진을 먼저 선택해 주세요.');if(!$('#consent').checked)return setStatus('저장 동의를 확인해 주세요.');if(confirm('이 사진을 우리 조 대표 사진으로 제출할까요?'))action('mission',{mission:'photo',jpeg:photo,consent:true,aiConsent:!!$('#aiConsent')?.checked,shared:!!$('#shared')?.checked,teamShare:true,download:!!$('#shared')?.checked},'사진 접수 완료! +100점')});
- $('#skipPhoto')?.addEventListener('click',()=>{if(confirm('사진은 제출하지 않고 상황극 미션만 완료할까요?'))action('mission',{mission:'photo',skip:true},'미션 완료! +100점')});
- document.querySelectorAll('[data-vote]').forEach(b=>b.onclick=()=>{if(confirm(b.dataset.vote+'조에 한 표를 투표할까요? 변경할 수 없습니다.'))action('vote',{number:+b.dataset.vote},'투표 완료!')});
- $('#withdraw')?.addEventListener('click',()=>{if(confirm('우리 조 사진의 전체 공개를 취소할까요?')){loaded.clear();action('withdraw',{})}});
- document.querySelectorAll('[data-hide-public]').forEach(b=>b.onclick=()=>{if(confirm('이 사진을 공개 화면에서 숨길까요?')){loaded.clear();action('hide-public',{number:+b.dataset.hidePublic})}});
- $('#roster-add')?.addEventListener('submit',e=>{e.preventDefault();action('roster-add',{name:$('#extra-name').value},'명단에 추가했습니다.')});
- $('#draw')?.addEventListener('click',()=>{if(confirm('현재 등록된 '+state.count+'명으로 조를 추첨할까요? 이후 등록은 마감됩니다.'))action('draw',{size:+$('#size').value})});
- document.querySelectorAll('[data-phase]').forEach(b=>b.onclick=()=>{const p=b.dataset.phase;if(confirm(p==='reveal'?'미션을 종료하고 승인된 사진을 공개할까요?':p==='results'?'투표를 마감하고 최종 순위를 공개할까요?':'다음 단계로 진행할까요?')){loaded.clear();action('phase',{phase:p,minutes:+($('#minutes')?.value||20)})}});
- $('#announce')?.addEventListener('submit',e=>{e.preventDefault();action('announce',{message:$('#message').value},'전체 안내를 보냈습니다.')});
- document.querySelectorAll('[data-prepare]').forEach(b=>b.onclick=()=>{loaded.clear();action('prepare',{number:+b.dataset.prepare,choice:b.dataset.choice})});
- document.querySelectorAll('[data-recover]').forEach(b=>b.onclick=()=>action('recover',{number:+b.dataset.recover},'복구 요청 완료'));
- async function runAI(n){if(preparing.has(n))return {ok:false};preparing.add(n);try{await api('generate',{number:n,confirmPaid:true},true);loaded.clear();return {ok:true}}catch(e){return {ok:false,error:e.message}}finally{preparing.delete(n)}}
- document.querySelectorAll('[data-generate]').forEach(b=>b.onclick=async()=>{const n=+b.dataset.generate;if(preparing.has(n)||!confirm(n+'조 사진을 OpenAI로 생성할까요? 실제 API 비용이 발생합니다.'))return;b.disabled=true;setStatus(n+'조 AI 생성 요청 중 · 다른 조 작업 가능');const result=await runAI(n);setStatus(result.ok?n+'조 AI 생성 완료':result.error||'이미 생성 중');await refresh(true)});
- $('#batch-ai')?.addEventListener('click',async()=>{const ns=state.teams.filter(t=>t.hasPhoto&&t.shared&&t.aiConsent&&t.attempts<(practice?1:2)&&t.generation!=='running'&&!t.approved&&!t.hasResult&&!preparing.has(t.number)).map(t=>t.number);if(!ns.length)return setStatus('새로 생성할 동의 사진이 없습니다.');if(!confirm(ns.length+'개 조 AI 사진을 동시에 생성할까요? 실제 API 비용이 발생합니다.'))return;$('#batch-ai').disabled=true;setStatus(ns.length+'조 AI 사진 동시 생성 중');const results=await Promise.all(ns.map(runAI));setStatus('AI 작업 완료: '+results.filter(x=>x.ok).length+'/'+ns.length+'조'+(results.some(x=>!x.ok)?' · 실패 결과는 원본 사용 또는 다시 확인해 주세요.':''));await refresh(true)});
- $('#tie-start')?.addEventListener('click',()=>action('tie-start',{},'결승 시작!'));
- document.querySelectorAll('[data-answer]').forEach(b=>b.onclick=()=>{if(!busy){document.querySelectorAll('[data-answer]').forEach(x=>x.disabled=true);action('tie-answer',{round:state.tiebreak.round,choice:b.dataset.answer},'선택 완료!').finally(()=>{if(state.tiebreak?.status==='open'&&!state.tiebreak.myAnswered)document.querySelectorAll('[data-answer]').forEach(x=>x.disabled=false)})}});
-
- document.querySelectorAll('[data-manual]').forEach(b=>b.onchange=async()=>{try{const data=await compress(b.files[0]);loaded.clear();action('prepare',{number:+b.dataset.manual,choice:'manual',jpeg:data},'편집 사진 저장 완료')}catch(e){setStatus(e.message)}});
- document.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const n=+b.dataset.view,original=b.dataset.original==='1';const v=await api('image',{number:n,original});const title=n+'조 '+(original?'제출 사진':'결과 사진'),name='jade-world-'+n+'-'+(original?'submitted':'result')+'.jpg';if(b.dataset.save==='1'){if(!v.canSave)throw Error('사진 저장 동의가 없습니다.');JadePhoto.download(v.jpeg,name);}else JadePhoto.open({src:v.jpeg,title,name,canSave:v.canSave});}catch(e){setStatus(e.message)}finally{b.disabled=false}});
- $('#fullscreen')?.addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.()});
- $('#logout')?.addEventListener('click',()=>{admin='';put('jade-world-admin-v1','',true);state=null;render()});
- $('#demo-person')?.addEventListener('click',()=>{if(confirm('이 기기의 연습 참가자를 바꿀까요? 기존 연습 기록은 서버에 남습니다.')){cred=null;put('jw-person-'+mode,'',mode==='practice');refresh(true)}});
- $('#change-code')?.addEventListener('click',()=>{photo=null;loaded.clear();walkRoute='';gpsState='';activeTab='missions';activeMission='';code='';put('jade-world-event-v1','');state=null;render()});
+ function welcome(){
+  if(!code)return cover()+'<main><section class="card center"><h2>참가 링크로 들어와 주세요</h2><p>단체 대화방에 공유된 링크를 누르면<br>바로 이름을 선택할 수 있습니다.</p>'+(linkError?'<p class="warn">'+esc(linkError)+'</p>':'')+'<a class="btn line full" href="./?mode=preview">미리 체험해 보기</a></section><details class="card"><summary>참가 코드가 있어요</summary><form data-form="code"><label for="code">참가 코드</label><input id="code" required autocomplete="off" autocapitalize="characters"><button class="btn full">들어가기</button></form></details></main>';
+  return cover()+'<main><section class="card center"><div class="spinner"></div><p>'+(offline?'연결을 다시 시도하고 있습니다…':'초대장을 확인하고 있습니다…')+'</p></section></main>';
  }
- if(previewMode)state=makePreview();render();refresh(true);setInterval(()=>{if(tieActive()||state?.phase==='vote'||state?.phase==='results')refresh();},1000);setInterval(()=>{if(!tieActive()&&state?.phase!=='vote'&&state?.phase!=='results')refresh()},3000);setInterval(updateClock,1000);
+ function nameGrid(){
+  const list=(state.names||[]).filter(n=>n.name.includes(search.trim())).sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+  return list.map(n=>'<button type="button" class="name" data-name="'+esc(n.name)+'" '+(n.joined?'data-joined':'')+'><span>'+esc(n.name)+'</span>'+(n.joined?'<small>입장함</small>':'')+'</button>').join('')||'<p class="muted">찾는 이름이 없습니다. 철자를 확인해 주세요.</p>';
+ }
+ function entrance(){
+  const list=state.names?.length;
+  return cover('<a class="btn gold" href="#enter">'+(list?'내 이름 찾기':'참가하기')+'</a>')+'<main id="enter">'+openInBrowser()+'<section class="card"><h2>'+(list?'본인 이름을 눌러 주세요':'이름을 입력해 주세요')+'</h2>'+(list?'<p class="muted">누르면 바로 우리 조를 확인할 수 있습니다.</p>'+(list>12?'<input id="search" type="search" placeholder="이름 검색" aria-label="이름 검색" value="'+esc(search)+'" autocomplete="off">':'')+'<div class="names">'+nameGrid()+'</div>':'<form data-form="join"><label for="name">이름</label><input id="name" maxlength="30" required autocomplete="off"><button class="btn full">입장하기</button></form>')+'</section></main>';
+ }
+
+ // ---------- participant ----------
+ const nav=()=>'<nav class="tabs" aria-label="메뉴">'+[['home','미션'],['team','우리 조'],['gallery','갤러리'],['rank','순위']].map(([id,t])=>'<button type="button" data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+icon(id)+'<span>'+t+'</span></button>').join('')+'</nav>';
+ const PHASE={lobby:'팀 편성 중',drawn:'시작 전',play:'미션 중',reveal:'투표 중',vote:'투표 중',results:'최종 결과'};
+ function topbar(t){return '<header class="top"><div><small>'+(preview?'체험 모드':practice?'연습 모드':'제이드가든의 겨울 산책')+'</small><b>'+(t?t.number+'조':'')+' <span>'+esc(state.me.name)+'</span></b></div><div class="status-chip">'+(state.deadline?icon('clock')+'<span data-clock>--:--</span>':PHASE[state.phase])+'</div></header>'}
+ const progress=t=>'<div class="progress"><div class="progress-top"><div><small>우리 조 진행률</small><b>'+t.done.length+'<i>/4</i></b></div><div class="right"><small>점수</small><b>'+t.score+'<i>점</i></b></div></div><div class="steps" role="progressbar" aria-label="완료한 미션" aria-valuemin="0" aria-valuemax="4" aria-valuenow="'+t.done.length+'">'+Object.keys(MISSIONS).map((_,i)=>'<span class="'+(i<t.done.length?'on':'')+'"></span>').join('')+'</div></div>';
+ const captainOf=t=>t.members?.find(x=>x.captain);
+ const nextBox=(title,text,button='')=>'<section class="next"><small>지금 할 일</small><h2>'+title+'</h2><p>'+text+'</p>'+button+'</section>';
+ function startBox(t){
+  const waiting=byNumber().filter(x=>!x.connected).map(x=>x.number+'조');
+  if(!state.me.lead)return nextBox('우리 조를 먼저 만나 보세요','팀장 <b>'+esc(captainOf(t)?.name)+'</b> 선생님 곁으로 모여 주세요. 시작되면 이 화면에 네 가지 미션이 열립니다.','<button class="btn light full" data-tab="team">우리 조 보기</button>');
+  return nextBox('모두 모이면 시작해 주세요',waiting.length?'<b>'+waiting.join(', ')+'</b>에서 아직 아무도 들어오지 않았습니다. 모든 조에서 한 분 이상 들어오면 시작할 수 있습니다.':'팀장이 시작하면 <b>여섯 조의 미션이 동시에</b> 열립니다.',
+   '<div class="minutes" role="group" aria-label="미션 시간">'+[30,40,60].map(n=>'<button type="button" data-minutes="'+n+'" aria-pressed="'+(minutes===n)+'">'+n+'분</button>').join('')+'</div><button class="btn gold full" data-act="start" '+(waiting.length?'disabled':'')+'>모든 조 미션 시작</button>');
+ }
+ function missionCard(id,t){const q=MISSIONS[id],done=t.done.includes(id);return '<button type="button" class="mission m-'+id+(done?' done':'')+'" data-mission="'+id+'"><span class="art">'+(id==='fourcut'?'<canvas data-frame="0"></canvas><canvas data-frame="1"></canvas>':id==='talk'?icon('talk'):'')+'</span><span class="mission-text"><small>'+q.meta+'</small><b>'+q.title+'</b><span>'+q.text+'</span></span><span class="points">'+(done?icon('check')+'완료':'100점')+'</span></button>'}
+ function home(t){
+  const notice=state.announcement?'<section class="notice"><b>안내</b> '+esc(state.announcement)+'</section>':'';
+  if(state.phase==='drawn')return notice+startBox(t)+'<section class="card"><h2>오늘의 네 가지 미션</h2><ol class="agenda">'+Object.entries(MISSIONS).map(([id,q])=>'<li>'+icon(id)+'<div><b>'+q.title+'</b><span>'+q.meta+'</span></div><em>100점</em></li>').join('')+'</ol><p class="muted">미션이 끝나면 마음에 드는 사진에 한 표씩 투표합니다.</p></section>';
+  if(state.phase==='play'){
+   if(mission)return missionPage(t);
+   const ids=Object.keys(MISSIONS),todo=ids.filter(id=>!t.done.includes(id)),done=ids.filter(id=>t.done.includes(id));
+   return progress(t)+notice+(todo.length?'<section><div class="title-row"><h2>남은 미션</h2><span>순서는 자유롭게</span></div><p class="muted lead">조마다 휴대폰 한 대로 진행하면 모두의 화면에 함께 반영됩니다.</p>'+todo.map(id=>missionCard(id,t)).join('')+'</section>':nextBox('네 가지 미션을 모두 마쳤어요','따뜻한 곳에서 쉬며 기다려 주세요. 모든 조가 마치거나 시간이 끝나면 사진 투표가 자동으로 열립니다.','<button class="btn light full" data-tab="gallery">사진 구경하기</button>'))+(done.length?'<section><h2>완료한 미션</h2>'+done.map(id=>missionCard(id,t)).join('')+'</section>':'')+leadTools();
+  }
+  if(state.phase==='vote'||state.phase==='reveal'){
+   const voted=state.me.votedFor;
+   return notice+(voted?nextBox('투표해 주셔서 고맙습니다',voted+'조 사진에 투표했습니다. 모두 투표하거나 시간이 끝나면 결과가 열립니다. <b>'+state.voteCount+'명</b> 참여','<button class="btn light full" data-tab="gallery">사진 더 보기</button>'):nextBox('가장 마음에 드는 사진은?','다른 조의 상황극 사진 한 장을 골라 주세요. 한 분이 한 표씩 투표합니다.','<button class="btn gold full" data-act="go-vote">사진 보고 투표하기</button>'))+leadTools()+progress(t);
+  }
+  return notice+finale()+'<button class="btn line full" data-tab="gallery">사진 갤러리 보기</button>';
+ }
+ function leadTools(){
+  if(!state.me.lead||!state.deadline)return '';
+  return '<details class="card lead-tools" data-keep="lead"><summary>팀장 도구</summary><p>시간이 부족하면 모든 조의 시간을 10분 늘릴 수 있습니다.</p><button class="btn line full" data-act="extend">10분 늘리기</button>'+(state.phase==='vote'?'<button class="btn line full" data-act="close-vote" '+(state.canCloseVote?'':'disabled')+'>투표 마치고 결과 보기</button>'+(state.canCloseVote?'':'<p class="muted">입장한 모든 분이 투표하면 누를 수 있습니다.</p>'):'')+'</details>';
+ }
+ const back='<button type="button" class="back" data-act="back-home">'+icon('back')+'미션 목록</button>';
+ function missionPage(t){
+  const done=t.done.includes(mission),q=MISSIONS[mission],head='<div class="page-head"><small class="ko">'+q.meta+'</small><h1>'+q.title+'</h1></div>';
+  const complete='<div class="complete">'+icon('check')+'<div><b>완료했습니다</b><span>우리 조에 100점이 반영되었습니다.</span></div></div>';
+  if(mission==='walk')return back+head+'<div class="scene"></div>'+(done?complete:'<section class="card"><h2>먼저 장소를 확인해요</h2><div class="pair"><button class="btn '+(route==='gps'?'':'line')+'" data-act="gps">정원에 도착</button><button class="btn '+(route==='cafe'?'':'line')+'" data-act="cafe">카페에서 참여</button></div><p class="muted">'+esc(gps||'위치는 도착 확인에만 쓰고 저장하지 않습니다. 추우면 카페를 선택하세요.')+'</p></section>'+(route?'<section class="card"><h2>작은 유럽을 찾아라</h2><ol class="how"><li>주변에서 유럽을 닮은 것 하나를 찾아보세요. 건물, 정원, 창밖 풍경 모두 좋아요.</li><li>왜 골랐는지 한 문장씩 이야기해 주세요.</li><li>우리 조가 고른 장면에 재미있는 이름을 붙여 보세요.</li></ol><button class="btn full" data-finish="walk">탐색 완료 · 100점</button></section>':''));
+  if(mission==='talk')return back+head+(done?complete:'<section class="card"><ol class="how"><li>좋아하는 여행지, 음식, 취미를 하나씩 이야기해 보세요.</li><li><b>모두의 공통점</b> 하나와 <b>두 명 이상의 공통점</b> 하나를 찾아보세요.</li><li>가장 뜻밖인 공통점을 뽑아 보세요.</li></ol><button class="btn full" data-finish="talk">공통점을 찾았어요 · 100점</button></section>');
+  if(mission==='fourcut')return back+head+(done?complete+'<div class="single">'+tile({kind:'fourcut',n:t.number},t)+'</div>':'<div class="frame-show"><canvas data-frame="0"></canvas><canvas data-frame="1"></canvas></div><section class="card"><ol class="how concepts">'+JadeFourcut.CONCEPTS.map(c=>'<li><b>'+c[0]+'</b><span>'+c[1]+'</span></li>').join('')+'</ol><button class="btn gold full" data-act="booth">사진관 열기</button></section>');
+  return back+head+(done?complete+photoStatus(t):photoForm(t));
+ }
+ function photoStatus(t){
+  if(!t.hasPhoto)return '<section class="card"><p>사진 없이 완료했습니다.</p></section>';
+  const running=t.generation==='running',it=resultItem(t);
+  return (running?'<section class="card making"><div class="spinner"></div><div><b>AI가 장면을 만들고 있어요</b><p>1~3분쯤 걸립니다. 다른 미션을 먼저 하셔도 됩니다.</p></div></section>':t.generation==='failed'?'<section class="notice">AI 사진을 만들지 못해 원본 사진을 사용합니다.</section>':'')+'<div class="single">'+tile(it,t)+'</div>'+(t.shared&&t.aiConsent&&!running&&state.phase==='play'?'<div class="pair">'+(t.attempts<2?'<button class="btn line" data-act="ai-again">AI로 '+(t.kind==='ai'?'다시 ':'')+'만들기</button>':'')+(t.kind==='ai'?'<button class="btn line" data-act="original">원본으로 바꾸기</button>':'')+'</div>':'');
+ }
+ function photoForm(t){
+  return '<section class="theme"><small>우리 조의 장면</small><h2>'+esc(t.theme[0])+'</h2><p>'+esc(t.theme[1])+'</p></section><section class="card"><div class="photo-box '+(photo?'has':'')+'">'+(photo?'<img src="'+photo+'" alt="선택한 단체사진">':'<img class="pose" src="./poses.webp" alt="단체사진 포즈 예시 네 가지"><span>포즈 예시</span>')+'</div><div class="pair"><label class="btn '+(photo?'line':'')+'">사진 찍기<input type="file" accept="image/*" capture="environment" data-photo></label><label class="btn line">앨범에서 선택<input type="file" accept="image/*" data-photo></label></div>'+
+   (photo?'<div class="consent"><label class="tick"><input type="checkbox" data-c="consent"><span>조원 모두 사진 저장과 우리 조 열람에 동의합니다. <small>필수</small></span></label><label class="tick"><input type="checkbox" data-c="shared"><span>전체 갤러리 공개·저장과 투표 참여에 동의합니다. <small>선택</small></span></label><label class="tick"><input type="checkbox" data-c="ai"><span>OpenAI로 사진을 보내 AI 장면으로 편집하는 데 동의합니다. <small>선택 · 공개 동의 필요</small></span></label></div><button class="btn gold full" data-act="photo-submit">사진 제출 · 100점</button>':'<p class="muted">얼굴이 모두 보이도록 가로로 찍으면 좋아요.</p>'+(preview?'<button class="btn line full" data-act="photo-sample">체험용 사진 사용</button>':'')+'<button class="link" data-act="photo-skip">사진 없이 참여하기</button>')+'</section>';
+ }
+ function team(t){
+  return '<section class="team-hero"><small>Team '+String(t.number).padStart(2,'0')+'</small><h1>'+t.number+'조</h1><p>'+t.count+'명이 함께합니다</p></section>'+(state.phase==='play'?progress(t):'')+'<section class="card"><ul class="people">'+[...t.members].sort((a,b)=>b.captain-a.captain).map(x=>'<li class="'+(x.captain?'captain':'')+'"><span class="avatar">'+esc(x.name.slice(-2))+'</span><div><b>'+esc(x.name)+(x.name===state.me.name?' <i>나</i>':'')+'</b><span>'+(x.captain?'팀장':'팀원')+' · '+(x.connected?'입장함':'입장 전')+'</span></div>'+(x.connected&&x.name!==state.me.name&&!preview?'<button class="link" data-release="'+esc(x.name)+'">다시 접속 허용</button>':'')+'</li>').join('')+'</ul></section>'+
+   (state.phase==='drawn'?'<section class="card"><h2>다른 조</h2><div class="other-teams">'+byNumber().filter(x=>x.number!==t.number).map(x=>'<div><b>'+x.number+'조</b><span>'+x.members.map(m=>esc(m.name)).join(', ')+'</span></div>').join('')+'</div></section>':'')+
+   '<details class="card" data-keep="garden"><summary>제이드가든 안내</summary><p>숲속에 24개의 테마 정원이 이어집니다. 전체 산책로는 편도 40~60분이니, 오늘은 입구 가까운 정원만 둘러보셔도 충분합니다.</p><p>추울 때는 카페에서 쉬어 가세요. 운영 여부는 현장에서 확인해 주세요.</p></details>'+(preview?'':'<button class="link center-link" data-act="not-me">'+esc(state.me.name)+' 선생님이 아니신가요?</button>');
+ }
+
+ // ---------- gallery ----------
+ const resultItem=t=>t.hasResult&&(t.generation!=='running')||t.publicPhoto?{kind:'photo',n:t.number,v:(t.kind||'')+(t.attempts||0)}:{kind:'original',n:t.number};
+ function items(which){
+  const own=state.me?.number;
+  return byNumber().filter(t=>which==='fourcut'?t.publicFourcut||(t.number===own&&t.hasFourcut):t.publicPhoto||(t.number===own&&t.hasPhoto)).map(t=>({t,it:which==='fourcut'?{kind:'fourcut',n:t.number}:resultItem(t)}));
+ }
+ const isPublic=(it,t)=>it.kind==='fourcut'?t.publicFourcut:t.shared!==undefined?t.shared:t.publicPhoto;
+ const titleOf=(it,t)=>it.kind==='fourcut'?t.number+'조 인생네컷':t.number+'조 · '+t.theme[0];
+ function tile(it,t){return '<button type="button" class="tile '+it.kind+'" data-open="'+it.kind+':'+t.number+'">'+img(it,titleOf(it,t))+'<span class="tile-cap"><b>'+t.number+'조</b>'+(it.kind==='fourcut'&&t.publicFourcut?'<span class="'+(t.liked?'liked':'')+'">'+icon('heart')+t.likes+' <i>댓글 '+t.comments.length+'</i></span>':'')+(isPublic(it,t)?'':'<span>'+icon('lock')+'우리 조만</span>')+'</span></button>'}
+ function gallery(){
+  const list=items(album),voting=state.phase==='vote'&&album==='photo',voted=state.me.votedFor;
+  return '<div class="page-head"><small>Winter Album</small><h1>사진 갤러리</h1></div><div class="switch" role="tablist"><button type="button" role="tab" data-album-tab="fourcut" aria-selected="'+(album==='fourcut')+'">인생네컷</button><button type="button" role="tab" data-album-tab="photo" aria-selected="'+(album==='photo')+'">상황극 사진</button></div>'+
+   (voting?'<section class="vote-bar"><b>'+(voted?voted+'조에 투표했습니다':'한 장을 골라 투표해 주세요')+'</b><span>'+(voted?state.voteCount+'명 참여':'우리 조 사진은 고를 수 없어요')+'</span></section>':'')+
+   (list.length?'<div class="album '+album+'">'+list.map(({t,it})=>'<article>'+tile(it,t)+(it.kind!=='fourcut'?'<div class="scene-cap"><b>'+esc(t.theme[0])+'</b><span>'+(t.kind==='ai'?'AI 편집 사진':'원본 사진')+(state.phase==='results'&&t.votes!=null?' · '+t.votes+'표':'')+'</span></div>':'')+(voting&&t.publicPhoto&&t.number!==state.me.number?'<button class="btn full '+(voted===t.number?'':'gold')+'" data-vote="'+t.number+'" '+(voted?'disabled':'')+'>'+(voted===t.number?'내가 고른 사진':t.number+'조에 투표')+'</button>':'')+'</article>').join('')+'</div>':
+    '<section class="empty">'+icon('gallery')+'<h2>아직 사진이 없어요</h2><p>'+(album==='photo'&&state.phase==='play'?'상황극 사진은 미션이 모두 끝나면<br>함께 공개됩니다.':'공개에 동의한 사진이<br>이곳에 모입니다.')+'</p></section>')+(album==='fourcut'&&list.length?'<p class="muted center">좋아요와 댓글은 순위에 영향을 주지 않습니다.</p>':'');
+ }
+ // Full-screen viewer with swipe, save, like and comments.
+ let viewer=null;
+ function openViewer(which,n){
+  const kind=which==='fourcut'?'fourcut':'photo';const d=document.createElement('dialog');d.className='viewer';
+  d.innerHTML='<header><b></b><button type="button" class="icon-btn" data-v="close" aria-label="닫기">✕</button></header><div class="stage"><img alt=""><button type="button" class="arrow prev" data-v="prev" aria-label="이전 사진">'+icon('back')+'</button><button type="button" class="arrow next-photo" data-v="next" aria-label="다음 사진">'+icon('next')+'</button></div><div class="viewer-body"><div class="viewer-actions"></div><div class="comments"></div><form><input name="body" maxlength="200" placeholder="따뜻한 한마디를 남겨 주세요" aria-label="댓글" autocomplete="off" required><button class="btn">등록</button></form></div>';
+  document.body.append(d);let at=Math.max(0,items(kind).findIndex(x=>x.t.number===n)),shown='',x0=null,y0=0;
+  const list=()=>items(kind),cur=()=>list()[at]||null,stage=$('.stage',d),pic=$('.stage img',d);
+  const zoom=v=>{stage.classList.toggle('zoomed',v)};
+  function draw(){
+   const l=list();if(!l.length)return d.close();at=Math.min(at,l.length-1);const {t,it}=l[at],own=t.number===state.me?.number,social=it.kind==='fourcut'&&t.publicFourcut;
+   $('header b',d).textContent=titleOf(it,t);$('.prev',d).hidden=at===0;$('.next-photo',d).hidden=at===l.length-1;
+   if(shown!==key(it)){shown=key(it);zoom(false);pic.removeAttribute('src');pic.alt=titleOf(it,t);$('.viewer-body',d).scrollTop=0;const k=shown;getImage(it).then(v=>{if(k===shown){pic.src=v.url;draw()}},()=>{if(k===shown)pic.alt='사진을 불러오지 못했습니다'});for(const near of [l[at+1]])if(near)getImage(near.it).catch(()=>{})}
+   const hit=images.get(key(it));
+   $('.viewer-actions',d).innerHTML=(social?'<button type="button" class="like '+(t.liked?'on':'')+'" data-v="like" aria-pressed="'+!!t.liked+'">'+icon('heart')+'좋아요 '+t.likes+'</button>':'')+(hit?.canSave?'<button type="button" class="btn light" data-v="save">사진 저장</button>':'')+(own?'<button type="button" class="link light-link" data-v="share">'+(isPublic(it,t)?'우리 조만 보기로 바꾸기':'전체 갤러리에 공개하기')+'</button>':'');
+   $('form',d).hidden=!social;$('.comments',d).innerHTML=social?t.comments.map(c=>'<div><p><b>'+esc(c.name)+'</b>'+esc(c.body)+'</p>'+(c.mine?'<button type="button" class="link light-link" data-v="delete" data-id="'+esc(c.id)+'">삭제</button>':'')+'</div>').join('')||'<p class="first">첫 번째 댓글을 남겨 보세요.</p>':'';
+  }
+  const move=by=>{const n2=at+by;if(n2>=0&&n2<list().length){at=n2;draw()}};
+  const does={close:()=>d.close(),prev:()=>move(-1),next:()=>move(1),
+   like(){const {t}=cur();act('fourcut-like',{number:t.number,liked:!t.liked})},
+   save(){const {t,it}=cur(),v=images.get(key(it));JadeSave.save(v.blob,'hanyoung-team'+t.number+'-'+(it.kind==='fourcut'?'fourcut':'photo')+'.jpg').then(r=>{if(r==='downloaded')toast('휴대폰에 저장했습니다.')},e=>toast(e.message,true))},
+   async share(){const {t,it}=cur(),on=!isPublic(it,t);if(await ask(on?'모두에게 공개할까요?':'우리 조만 볼까요?',on?'조원 모두가 전체 공개와 저장에 동의했는지 확인해 주세요.':'다른 조에서는 더 이상 보이지 않습니다. 이미 저장한 사진은 회수할 수 없습니다.',on?'동의했어요, 공개하기':'우리 조만 보기'))act('photo-share',{kind:it.kind==='fourcut'?'fourcut':'photo',shared:on},on?'갤러리에 공개했습니다.':'우리 조만 볼 수 있습니다.')},
+   async delete(b){if(await ask('댓글을 삭제할까요?','','삭제'))act('fourcut-comment-delete',{commentId:b.dataset.id})}};
+  d.addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(b)does[b.dataset.v](b);else if(e.target===pic)zoom(!stage.classList.contains('zoomed'))});
+  stage.addEventListener('touchstart',e=>{x0=e.touches.length===1&&!stage.classList.contains('zoomed')&&(window.visualViewport?.scale||1)<1.05?e.touches[0].clientX:null;y0=e.touches[0].clientY},{passive:true});
+  stage.addEventListener('touchend',e=>{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)move(dx<0?1:-1);x0=null},{passive:true});
+  d.addEventListener('keydown',e=>{if(e.target.matches('input'))return;if(e.key==='ArrowLeft')move(-1);if(e.key==='ArrowRight')move(1)});
+  $('form',d).onsubmit=async e=>{e.preventDefault();const input=e.target.elements.body,body=input.value.trim();if(!body||busy)return;const r=await act('fourcut-comment',{number:cur().t.number,body});if(r)input.value=''};
+  d.addEventListener('close',()=>{d.remove();viewer=null});viewer={draw};d.showModal();draw();
+ }
+
+ // ---------- ranking ----------
+ const pendingTie=()=>state.tiebreak&&state.tiebreak.status!=='done';
+ function tie(big=false){
+  const t=state.tiebreak,open=t.status==='open',last=t.last,names=t.targets.map(n=>n+'조').join(' · ');
+  const choice=(c,text)=>t.eligible&&!t.myAnswered&&!big?'<button type="button" class="choice c-'+c+'" data-answer="'+c+'"><i>'+c+'</i>'+esc(text)+'</button>':'<div class="choice c-'+c+'"><i>'+c+'</i>'+esc(text)+'</div>';
+  return '<section class="tie"><small>동점 결승 · '+t.round+'라운드</small><h2>'+(open?'마음이 통하는 조는?':names+' 동점입니다')+'</h2>'+
+   (open?(t.question?'<div class="tie-head"><span>'+t.answered+' / '+t.total+'명 선택</span><b data-tie>--</b></div><h3>'+esc(t.question[0])+'</h3><div class="choices">'+choice('A',t.question[1])+choice('B',t.question[2])+'</div><p>'+(t.myAnswered?'선택했습니다. 다른 분을 기다려 주세요.':t.eligible?'상의하지 말고 바로 골라 주세요!':names+' 선생님들이 고르고 있습니다.')+'</p>':'<div class="ready"><b data-tie>5</b><p>곧 문제가 나옵니다. 상의는 금지!</p></div>'):
+    '<p>'+names+' 선생님들은 각자 휴대폰을 준비해 주세요. A와 B 중 하나를 고르고, 조원끼리 많이 일치할수록 이깁니다.</p>'+(state.canTieStart&&!big?'<button class="btn gold full" data-act="tie-start">'+t.round+'라운드 시작하기</button>':big?'':'<p class="muted-light">동점 조의 팀장이 시작합니다.</p>'))+
+   (last&&!open?'<div class="tie-last">지난 라운드 '+Object.entries(last.scores).map(([n,r])=>'<span>'+n+'조 '+r.points+'점</span>').join('')+'</div>':'')+'</section>';
+ }
+ function finale(big=false){
+  if(pendingTie())return tie(big);
+  const at=n=>state.teams.filter(t=>t.rank===n),name=l=>l.map(t=>t.number+'조').join(' · '),first=at(1),second=at(2),rounds=state.tiebreak?.rounds||[];
+  if(!first.length)return '';
+  return '<section class="podium"><small>Congratulations</small><div class="first"><span>1위</span><b>'+name(first)+'</b><em>'+first[0].score+'점 · '+first[0].votes+'표</em></div>'+(second.length?'<div class="second"><span>2위</span><b>'+name(second)+'</b><em>'+second[0].score+'점 · '+second[0].votes+'표</em></div>':'')+(rounds.length?'<p>'+(rounds.at(-1).draw?'세 번의 결승에도 비겨 추첨으로 정했습니다.':'A/B 결승으로 순위를 정했습니다.')+'</p>':'')+'</section>';
+ }
+ function ranking(big=false){
+  const final=state.phase==='results'&&!pendingTie(),results=state.phase==='results';
+  return '<div class="page-head"><small>Ranking</small><h1>'+(final?'최종 순위':'현재 순위')+'</h1></div>'+(results?finale(big):'')+'<section class="ranks">'+state.teams.map(t=>'<div class="rank '+(t.number===state.me?.number?'mine':'')+(t.rank<=2&&t.score?' winner':'')+'"><span class="pos">'+(t.score||results?t.rank:'–')+'</span><div><b>'+t.number+'조'+(t.number===state.me?.number?' <i>우리 조</i>':'')+'</b><div class="steps">'+[0,1,2,3].map(i=>'<span class="'+(i<t.done.length?'on':'')+'"></span>').join('')+'</div></div><div class="score"><b>'+t.score+'</b><span>'+(t.votes!=null?t.votes+'표':t.done.length+'/4 완료')+'</span></div></div>').join('')+'</section><p class="muted center">미션 점수 → 사진 투표 수 → A/B 결승 순으로 정합니다.</p>';
+ }
+
+ // ---------- big screen ----------
+ function screen(){
+  const pics=state.teams.filter(t=>t.publicPhoto);
+  return '<main class="wide"><div class="page-head"><small>Hanyoung Winter Retreat 2027</small><h1>제이드가든의 겨울 산책</h1></div>'+(state.deadline?'<div class="big-clock"><span>'+(state.phase==='play'?'미션 남은 시간':'투표 남은 시간')+'</span><b data-clock>--:--</b></div>':'')+(state.phase==='lobby'||state.phase==='drawn'?'<section class="next"><h2>'+state.count+'명이 입장했습니다</h2><p>참가 링크에서 본인 이름을 선택해 주세요.</p></section>':'<div class="screen-cols"><div>'+ranking(true)+'</div>')+(pics.length?'<div class="album photo">'+byNumber().filter(t=>t.publicPhoto).map(t=>'<article><div class="tile">'+img({kind:'photo',n:t.number,v:t.kind},titleOf({},t))+'</div><div class="scene-cap"><b>'+t.number+'조 · '+esc(t.theme[0])+'</b></div></article>').join('')+'</div>':'')+(state.phase==='lobby'||state.phase==='drawn'?'':'</div>')+'<button class="link" data-act="fullscreen">전체 화면</button></main>';
+ }
+
+ // ---------- operator tools (same page, opened with ?manage and a password the server checks) ----------
+ function managePage(){
+  if(!admin||!state)return '<main><div class="page-head"><small class="ko">운영 도구</small><h1>비밀번호 확인</h1></div><section class="card"><form data-form="admin"><label for="pw">운영 비밀번호</label><input id="pw" type="password" required autocomplete="current-password"><button class="btn full">확인</button></form>'+(linkError?'<p class="warn">'+esc(linkError)+'</p>':'')+'</section></main>';
+  const ph=state.phase,b=(a,t,cls='line')=>'<button class="btn full '+cls+'" data-op="'+a+'">'+t+'</button>';
+  const waitingTie=state.tiebreak&&['waiting','between'].includes(state.tiebreak.status);
+  const roster=state.roster||[],from=JSON.stringify(roster.map(({connected,...r})=>r));
+  if(!draft||draftFrom!==from){draft=roster.map(({connected,...r})=>({...r}));draftFrom=from}
+  const online=new Set(roster.filter(r=>r.connected).map(r=>r.name)),edit=['lobby','drawn','play'].includes(ph),teams=Math.max(6,...draft.map(x=>x.number||0));
+  const box=(id,title,html)=>'<details class="card" data-keep="'+id+'"><summary>'+title+'</summary>'+html+'</details>';
+  return '<main><div class="page-head"><small class="ko">'+(practice?'연습 데이터':'현장 데이터')+'</small><h1>운영 도구</h1></div><section class="next"><small>현재 단계</small><h2>'+PHASE[ph]+(state.deadline?' · <span data-clock>--:--</span>':'')+'</h2><p>'+state.count+(state.expectedCount?' / '+state.expectedCount:'')+'명 입장 · '+state.teams.filter(t=>t.done.length===4).length+' / '+state.teams.length+'조 미션 완료 · '+state.voteCount+'표</p></section><section class="card"><h2>진행</h2><p class="muted">평소에는 자동으로 넘어갑니다. 필요할 때만 사용하세요.</p>'+
+   (ph==='lobby'&&!roster.length?b('draw','팀 나누기',''):'')+(ph==='drawn'?b('start','미션 시작 (40분)',''):'')+(ph==='play'?b('finish','미션 마치고 투표 열기',''):'')+(ph==='vote'?b('close-vote','투표 마치고 결과 보기',''):'')+(waitingTie?b('tie-start','A/B 결승 시작',''):'')+(['play','vote'].includes(ph)?b('extend','10분 늘리기'):'')+(['play','vote','results'].includes(ph)?b('back','이전 단계로 돌아가기'):'')+'</section>'+
+   (roster.length?box('people','참가자와 팀 편성 ('+roster.filter(r=>r.included).length+'명)','<p class="muted">'+(edit?'조와 팀장을 바꾼 뒤 저장하세요.':'투표가 시작되어 편성을 바꿀 수 없습니다.')+'</p><div class="plan">'+[...draft].sort((a,c)=>(a.number||99)-(c.number||99)||c.captain-a.captain).map(x=>'<div><b>'+esc(x.name)+'</b><select data-plan="'+esc(x.name)+'" aria-label="'+esc(x.name)+' 조" '+(edit?'':'disabled')+'><option value="">불참</option>'+Array.from({length:teams},(_,i)=>'<option value="'+(i+1)+'" '+(x.included&&x.number===i+1?'selected':'')+'>'+(i+1)+'조</option>').join('')+'</select><label><input type="radio" name="cap'+x.number+'" data-captain="'+esc(x.name)+'" '+(x.captain?'checked':'')+' '+(edit&&x.included?'':'disabled')+'>팀장</label>'+(online.has(x.name)?'<button class="link" data-op="person-release" data-name="'+esc(x.name)+'">접속 해제</button>':'<span class="muted">입장 전</span>')+'</div>').join('')+'</div>'+(edit?b('plan-save','편성 저장','')+(ph!=='play'?b('plan-auto','무작위로 다시 편성'):'')+'<form data-form="roster"><label for="extra">당일 참가자 추가</label><input id="extra" maxlength="30" required><button class="btn line full">명단에 추가</button></form>':'')):'')+
+   box('photos','사진과 미션 관리','<p class="muted">미션을 초기화하면 그 미션의 점수와 사진이 삭제되고 조가 다시 할 수 있습니다.</p>'+byNumber().map(t=>'<div class="op-team"><h3>'+t.number+'조 · '+t.score+'점</h3>'+(t.hasPhoto||t.hasFourcut?'<div class="op-photos">'+(t.hasPhoto?tile(resultItem(t),t):'')+(t.hasFourcut?tile({kind:'fourcut',n:t.number},t):'')+'</div>':'')+'<div class="chips">'+(t.hasResult&&t.shared?'<button data-op="photo-hide" data-n="'+t.number+'" data-kind="photo" data-hidden="'+(t.approved?1:'')+'">상황극 '+(t.approved?'숨기기':'다시 공개')+'</button>':'')+(t.publicFourcut?'<button data-op="photo-hide" data-n="'+t.number+'" data-kind="fourcut" data-hidden="1">네컷 숨기기</button>':'')+t.done.map(m=>'<button data-op="mission-reset" data-n="'+t.number+'" data-m="'+m+'">'+MISSIONS[m].title+' 초기화</button>').join('')+'</div>'+(t.comments||[]).map(c=>'<div class="op-comment"><span><b>'+esc(c.name)+'</b> '+esc(c.body)+'</span><button class="link" data-op="comment-delete" data-id="'+esc(c.id)+'">삭제</button></div>').join('')+'</div>').join(''))+
+   box('notice','안내 문구','<form data-form="announce"><label for="msg">모든 참가자의 미션 화면에 표시됩니다</label><textarea id="msg" maxlength="180" rows="2">'+esc(state.announcement)+'</textarea><button class="btn full">저장</button></form>')+
+   (practice?'':box('link','참가 링크','<p class="muted">새 링크를 만들면 이전에 공유한 링크는 더 이상 쓸 수 없습니다.</p>'+b('invite-new','새 참가 링크 만들기')+'<div id="invite-out"></div>'))+
+   box('data','데이터 점검과 초기화',b('audit','남아 있는 데이터 확인')+(auditData?auditTable():'')+'<hr><p class="warn">초기화하면 '+(practice?'연습':'현장')+' 참가 기록, 점수, 사진, 투표, 좋아요, 댓글이 삭제되며 되돌릴 수 없습니다. 참가 예정 명단과 팀 편성, 참가 링크는 유지됩니다.</p>'+b('reset',(practice?'연습':'현장')+' 기록 초기화','danger'))+
+   '<p class="center"><a class="link" href="?manage'+(practice?'':'&mode=demo')+'">'+(practice?'현장':'연습')+' 데이터로 전환</a> · <a class="link" href="./'+(practice?'?mode=demo':'')+'">참가자 화면</a> · <button class="link" data-op="logout">잠그기</button></p></main>';
+ }
+ function auditTable(){
+  const names={field:'현장',practice:'연습',demo:'이전 연습'},rows=[['roster','예정 명단'],['included','참여 예정'],['people','입장 기록'],['missions','완료 미션'],['photos','상황극 사진'],['fourcuts','인생네컷'],['votes','투표'],['likes','좋아요'],['comments','댓글']];
+  return '<table><thead><tr><th></th>'+auditData.audit.map(a=>'<th>'+names[a.mode]+'</th>').join('')+'</tr></thead><tbody><tr><td>단계</td>'+auditData.audit.map(a=>'<td>'+PHASE[a.phase]+'</td>').join('')+'</tr>'+rows.map(([k,n])=>'<tr><td>'+n+'</td>'+auditData.audit.map(a=>'<td>'+a[k]+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(auditData.fieldPeople.length?'<p class="muted">현장 입장 기록: '+auditData.fieldPeople.map(p=>esc(p.name)+' ('+new Date(p.created_at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+')').join(', ')+'</p>':'');
+ }
+ function readPlan(){for(const s of $$('[data-plan]')){const x=draft.find(r=>r.name===s.dataset.plan);x.included=!!s.value;x.number=s.value?+s.value:null}
+  const caps=new Set($$('[data-captain]:checked').map(r=>r.dataset.captain));for(const x of draft)x.captain=x.included&&caps.has(x.name);
+  for(const n of new Set(draft.filter(x=>x.included).map(x=>x.number))){const m=draft.filter(x=>x.included&&x.number===n),c=m.filter(x=>x.captain);c.slice(1).forEach(x=>x.captain=false);if(!c.length)m[0].captain=true}}
+ const OPS={
+  'person-release':b=>[b.dataset.name+' 선생님의 접속을 해제할까요?','다른 휴대폰에서 다시 이름을 선택할 수 있습니다.',{name:b.dataset.name}],
+  start:()=>['미션을 시작할까요?','모든 조의 미션이 동시에 열립니다.',{minutes:40}],finish:()=>['미션을 마칠까요?','마치지 못한 미션은 점수에 반영되지 않습니다.'],'close-vote':()=>['투표를 마칠까요?',''],back:()=>['이전 단계로 돌아갈까요?','제출한 기록은 그대로 남습니다.'],
+  'plan-auto':()=>['무작위로 다시 편성할까요?','지금 편성은 사라집니다.'],'plan-save':()=>{readPlan();return [null,null,{plan:draft}]},
+  'photo-hide':b=>[null,null,{number:+b.dataset.n,kind:b.dataset.kind,hidden:!!b.dataset.hidden}],
+  'mission-reset':b=>[b.dataset.n+'조 '+MISSIONS[b.dataset.m].title+' 미션을 초기화할까요?','100점과 제출한 사진이 삭제됩니다. 되돌릴 수 없습니다.',{number:+b.dataset.n,mission:b.dataset.m}],
+  'comment-delete':b=>['댓글을 삭제할까요?','',{commentId:b.dataset.id}],'invite-new':()=>['새 참가 링크를 만들까요?','이전에 공유한 링크는 바로 쓸 수 없게 됩니다.'],draw:()=>[],extend:()=>[],'tie-start':()=>[],audit:()=>[]
+ };
+ async function operate(b){
+  const a=b.dataset.op;
+  if(a==='logout'){admin='';store(ADMIN,null,true);state=null;return render()}
+  if(a==='reset'){const v=prompt('되돌릴 수 없습니다. 계속하려면 ‘초기화’를 입력하세요.');if(v===null)return;if(await act('reset',{confirm:v.trim()},'초기화했습니다.')){auditData=null;images.clear();render()}return}
+  const [title,text,data={}]=OPS[a](b);if(title&&!await ask(title,text,'계속'))return;
+  const r=await act(a,data,a==='audit'?'':'처리했습니다.');if(!r)return;
+  if(a==='audit'){auditData=r;render()}
+  if(r.invite){const url=location.origin+'/#join='+r.invite;$('#invite-out').innerHTML='<p>이 링크를 단체 대화방에 공유하세요. 다시 볼 수 없으니 꼭 보관해 주세요.</p><textarea readonly rows="3">'+esc(url)+'</textarea><button type="button" class="btn full">링크 복사</button>';$('#invite-out button').onclick=()=>navigator.clipboard.writeText(url).then(()=>toast('링크를 복사했습니다.'),()=>$('#invite-out textarea').select())}
+ }
+
+ // ---------- render ----------
+ function view(){
+  if(manage)return managePage();
+  if(!state)return welcome();
+  if(show)return screen();
+  if(!state.me)return entrance();
+  const t=mine();
+  if(!t)return topbar()+'<main><section class="card center"><h2>환영합니다</h2><p><b>'+esc(state.me.name)+'</b> 선생님</p><p>팀이 정해지면 이 화면이 바로 바뀝니다.<br>지금 '+state.count+'명이 입장했습니다.</p>'+(practice&&state.phase==='lobby'?'<button class="btn full" data-act="draw" '+(state.count<2?'disabled':'')+'>연습 팀 나누기</button>'+(state.count<2?'<p class="muted">두 명 이상 입장해야 합니다. 다른 휴대폰에서도 들어와 주세요.</p>':''):'')+'</section></main>';
+  return topbar(t)+'<main>'+(tab==='team'?team(t):tab==='gallery'?gallery():tab==='rank'?ranking():home(t))+(practice?'<button class="link center-link" data-act="practice-reset">연습 기록 초기화</button>':preview?'<a class="link center-link" href="./?mode=preview">체험 처음부터 다시 하기</a>':'')+'</main>'+nav();
+ }
+ function phaseMoved(){
+  const p=state.phase==='reveal'?'vote':state.phase;
+  if(lastPhase&&lastPhase!==p){mission='';if(p!=='drawn'&&!manage&&!show){tab='home';toast({play:'미션이 시작되었습니다!',vote:'사진 투표가 열렸습니다!',results:'결과가 나왔습니다!'}[p]||'');scrollTo(0,0)}if(p==='vote')album='photo'}
+  else if(!lastPhase&&p==='vote')album='photo';
+  lastPhase=p;
+ }
+ function render(){
+  const keep=new Map($$('[data-keep]').map(x=>[x.dataset.keep,x.open])),checks=new Map($$('[data-c]').map(x=>[x.dataset.c,x.checked])),y=scrollY;
+  document.body.className=(busy?'busy ':'')+(show?'show':manage?'manage':state?.me?'in':'out');
+  root.innerHTML=(offline&&state?'<div class="offline">연결이 끊겼습니다. 다시 연결하는 중…</div>':'')+view();dirty=false;
+  $$('[data-keep]').forEach(x=>{if(keep.has(x.dataset.keep))x.open=keep.get(x.dataset.keep)});$$('[data-c]').forEach(x=>{if(checks.has(x.dataset.c))x.checked=checks.get(x.dataset.c)});
+  scrollTo(0,y);loadImages(root);clock();
+  const frames=$$('canvas[data-frame]');if(frames.length)JadeFourcut.fontsReady().then(()=>frames.forEach(c=>c.isConnected&&JadeFourcut.paint(c,+c.dataset.frame,state.me?.number||1,[],.35)));
+  viewer?.draw();
+ }
+ function clock(){
+  const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+  if(state?.deadline){const s=Math.max(0,Math.ceil((Date.parse(state.deadline)-now())/1000));$$('[data-clock]').forEach(e=>{e.textContent=s?mmss(s):'마감 중';e.parentElement.classList.toggle('soon',s<300)})}
+  const t=state?.tiebreak;if(t?.status==='open')$$('[data-tie]').forEach(e=>{const s=Math.max(0,Math.ceil((Date.parse(t.question?t.deadline:t.opensAt)-now())/1000));e.textContent=s;if(t.question&&!s)$$('[data-answer]').forEach(b=>b.disabled=true);if(!t.question&&!s)refresh()});
+ }
+ const typing=()=>root.contains(document.activeElement)&&document.activeElement.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select');
+ async function refresh(force=false){
+  if(loading){if(force){await loading;return refresh()}return}
+  if(!preview&&(manage?!admin:!code)){render();return}
+  let done;loading=new Promise(r=>done=r);
+  try{
+   const {serverTime,...v}=await api('status');offset=Date.parse(serverTime)-Date.now();const sig=JSON.stringify(v),changed=sig!==seen||offline;
+   state=v;seen=sig;offline=false;linkError='';phaseMoved();
+   if(changed||force||dirty){if(typing()&&!force)dirty=true;else render()}
+  }catch(e){
+   if(e.status===401||e.status===429){linkError=e.message;state=null;seen='';if(manage){admin='';store(ADMIN,null,true)}else{code='';store(INVITE,null);store(CODE,null)}render()}
+   else if(!offline){offline=true;if(!typing())render()}
+  }finally{loading=false;done()}
+ }
+
+ // ---------- actions ----------
+ async function join(name){
+  if(busy)return;busy=true;document.body.classList.add('busy');
+  // The credential is stored before the request: if the answer is lost, the next try is recognised as the same phone.
+  if(cred?.pending!==name)setCred({id:uuid(),token:hex(32),pending:name});
+  try{const r=await api('join',{name});setCred({id:r.id||cred.id,token:cred.token});await refresh(true)}
+  catch(e){if(!e.network)setCred(null);await refresh(true);if(!state?.me)toast(e.network?'연결이 불안정합니다. 이름을 한 번 더 눌러 주세요.':e.message,true)}
+  // the server may have accepted the name even if its answer was lost
+  finally{busy=false;document.body.classList.remove('busy')}
+  if(state?.me){tab='team';search='';render();scrollTo(0,0)}
+ }
+ function locate(){
+  if(preview){route='gps';gps='체험용으로 도착을 확인했습니다.';return render()}
+  if(!navigator.geolocation){route='cafe';gps='위치를 확인할 수 없어 카페 미션으로 열었습니다.';return render()}
+  gps='위치를 확인하는 중입니다…';render();
+  navigator.geolocation.getCurrentPosition(({coords:c})=>{
+   const r=Math.PI/180,a=Math.sin((c.latitude-37.8325)*r/2)**2+Math.cos(37.8325*r)*Math.cos(c.latitude*r)*Math.sin((c.longitude-127.5423)*r/2)**2,far=12742000*Math.asin(Math.min(1,Math.sqrt(a)));
+   if(far<=800+Math.min(c.accuracy,300)){route='gps';gps='제이드가든 도착을 확인했습니다!'}else gps='아직 정원 근처가 아닌 것 같아요. 다시 누르거나 카페를 선택해 주세요.';render();
+  },e=>{gps=e.code===1?'위치 사용이 허용되지 않았습니다. ‘카페에서 참여’를 눌러도 점수는 같습니다.':'GPS 신호가 약합니다. 다시 누르거나 카페를 선택해 주세요.';render()},{enableHighAccuracy:true,timeout:12000,maximumAge:30000});
+ }
+ async function compress(file){
+  if(!file||file.size>35*1024*1024)throw Error('사진이 너무 큽니다. 다른 사진을 선택해 주세요.');
+  const u=URL.createObjectURL(file);
+  try{const im=new Image();im.src=u;await im.decode();const c=document.createElement('canvas'),s=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight));c.width=Math.round(im.naturalWidth*s);c.height=Math.round(im.naturalHeight*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+   for(const q of [.85,.72,.58,.42]){const d=c.toDataURL('image/jpeg',q);if(d.length<=1150000)return d}throw Error('사진이 너무 큽니다. 다른 사진을 선택해 주세요.')}
+  catch(e){throw e.message?.startsWith('사진')?e:Error('사진을 열 수 없습니다. JPG 또는 PNG 사진을 선택해 주세요.')}finally{URL.revokeObjectURL(u)}
+ }
+ function makeAI(){   // runs on the server even if this phone is closed; a failure falls back to the original photo
+  api('generate',{}, {long:true}).then(r=>{toast(r.fallback?'AI 사진을 만들지 못해 원본 사진을 사용합니다.':'AI 사진이 완성되었습니다!');refresh(true)},e=>{if(!e.network)toast(e.message,true);refresh(true)});setTimeout(()=>refresh(true),1200);
+ }
+ const ACTS={
+  external:()=>JadeSave.openExternal(),
+  async start(){if(await ask('모든 조의 미션을 시작할까요?',minutes+'분 동안 진행됩니다. 여섯 조가 동시에 시작하니 모두 준비되었는지 확인해 주세요.','시작하기'))act('start',{minutes})},
+  async extend(){if(await ask('10분 늘릴까요?','모든 조에 똑같이 적용됩니다.','늘리기'))act('extend',{},'10분 늘렸습니다.')},
+  async 'close-vote'(){if(await ask('결과를 볼까요?','투표가 끝나고 순위가 공개됩니다.','결과 보기'))act('close-vote')},
+  'tie-start':async()=>{if(await ask('결승을 시작할까요?','동점인 조의 선생님들이 모두 휴대폰을 들고 있는지 확인해 주세요. 5초 뒤 문제가 나옵니다.','시작하기'))act('tie-start')},
+  draw:()=>act('draw'),'go-vote'(){tab='gallery';album='photo';render();scrollTo(0,0)},'back-home'(){mission='';render();scrollTo(0,0)},gps:locate,cafe(){route='cafe';gps='카페 미션을 열었습니다.';render()},
+  booth(){const n=state.me.number;JadeFourcut.open({team:n,sample:preview,draftKey:'jw-booth-'+mode+'-'+n,onSubmit:async(jpeg,shared)=>{
+    try{await api('mission',{mission:'fourcut',jpeg,consent:true,shared})}catch(e){if(e.network){await refresh(true);if(!mine()?.done.includes('fourcut'))throw e}else throw e}   // the answer may be lost although the photo arrived
+    mission='';toast('인생네컷을 제출했습니다 · +100점');await refresh(true);scrollTo(0,0)}})},
+  async 'photo-submit'(){
+   const c=k=>$('[data-c="'+k+'"]').checked;if(!c('consent'))return toast('조원 모두의 동의를 먼저 확인해 주세요.',true);if(c('ai')&&!c('shared'))return toast('AI 사진은 전체 공개에 동의한 경우에만 만들 수 있습니다.',true);
+   if(!await ask('이 사진을 제출할까요?','조마다 한 장만 제출할 수 있습니다.','제출하기'))return;
+   const r=await act('mission',{mission:'photo',jpeg:photo,consent:true,shared:c('shared'),aiConsent:c('ai')},'사진을 제출했습니다 · +100점');
+   if(r||mine()?.done.includes('photo')){photo=null;if(r?.ai)makeAI();render();scrollTo(0,0)}},
+  async 'photo-skip'(){if(await ask('사진 없이 완료할까요?','점수는 같지만 사진 투표에는 참여하지 않습니다.','사진 없이 완료'))if(await act('mission',{mission:'photo',skip:true},'완료했습니다 · +100점')){mission='';render()}},
+  async 'photo-sample'(){try{photo=await compress(await (await fetch('./poses.webp')).blob());render()}catch(e){toast(e.message,true)}},
+  async 'ai-again'(){if(await ask('AI 사진을 만들까요?','조마다 두 번까지 만들 수 있습니다.','만들기'))makeAI()},
+  async original(){if(await ask('원본 사진으로 바꿀까요?','만들어진 AI 사진은 사라집니다.','원본 사용'))act('photo-original',{},'원본 사진으로 바꿨습니다.')},
+  async 'not-me'(){if(await ask('이름을 다시 선택할까요?','지금 이름의 접속이 해제되고, 이름 선택 화면으로 돌아갑니다.','다시 선택')){if(await act('release')){setCred(null);await refresh(true);scrollTo(0,0)}}},
+  async 'practice-reset'(){if(await ask('연습 기록을 모두 지울까요?','연습에 참여한 모든 휴대폰이 처음으로 돌아갑니다. 현장 기록에는 영향이 없습니다.','초기화')){if(await act('reset',{confirm:'초기화'},'연습을 처음부터 시작합니다.')){setCred(null);images.clear();tab='home';refresh(true)}}},
+  fullscreen(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()}
+ };
+ root.addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b||b.disabled)return;const s=b.dataset;
+  if(s.act)return ACTS[s.act]();if(s.op)return operate(b);
+  if(s.tab){tab=s.tab;mission='';render();return scrollTo(0,0)}
+  if(s.mission){mission=s.mission;render();return scrollTo(0,0)}
+  if(s.albumTab){album=s.albumTab;return render()}
+  if(s.minutes){minutes=+s.minutes;return render()}
+  if(s.open){const [k,n]=s.open.split(':');return openViewer(k,+n)}
+  if(s.name){if(s.joined!==undefined)return ask(s.name+' 선생님은 이미 입장했습니다','휴대폰을 바꾸셨다면 같은 조 선생님의 ‘우리 조’ 화면에서 ‘다시 접속 허용’을 눌러 달라고 해 주세요.','알겠습니다','닫기');if(await ask(s.name+' 선생님이신가요?','본인 이름이 맞는지 확인해 주세요.','네, 입장할게요','다시 고르기'))join(s.name);return}
+  if(s.release){if(await ask(s.release+' 선생님의 접속을 풀까요?','다른 휴대폰에서 다시 이름을 고를 수 있습니다. 투표와 댓글은 그대로 남습니다.','접속 풀기'))act('release',{name:s.release},'이제 이름을 다시 선택할 수 있습니다.');return}
+  if(s.finish){if(await ask('함께 미션을 마쳤나요?','완료하면 우리 조에 100점이 반영됩니다.','완료했어요','아직이에요'))if(await act('mission',{mission:s.finish},'미션 완료 · +100점')){mission='';render();scrollTo(0,0)}return}
+  if(s.vote){if(await ask(s.vote+'조에 투표할까요?','한 번 투표하면 바꿀 수 없습니다.','투표하기'))act('vote',{number:+s.vote},'투표했습니다. 고맙습니다!');return}
+  if(s.answer){$$('[data-answer]').forEach(x=>x.disabled=true);act('tie-answer',{round:state.tiebreak.round,choice:s.answer})}
+ });
+ root.addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;$('.names').innerHTML=nameGrid()}});
+ root.addEventListener('change',async e=>{if(e.target.matches('[data-photo]')){const f=e.target.files[0];if(!f)return;try{photo=await compress(f);render()}catch(x){toast(x.message,true)}}});
+ root.addEventListener('focusout',()=>setTimeout(()=>{if(dirty&&!typing())render()},300));
+ root.addEventListener('submit',e=>{
+  e.preventDefault();const f=e.target,v=f.querySelector('input,textarea').value.trim();document.activeElement?.blur();
+  ({code(){code=v.toUpperCase();store(CODE,code);refresh(true)},join(){join(v)},admin(){admin=v;store(ADMIN,v,true);refresh(true)},roster(){act('roster-add',{name:v},'추가했습니다.')},announce(){act('announce',{message:v},'안내를 저장했습니다.')}})[f.dataset.form]();
+ });
+ addEventListener('online',()=>refresh(true));addEventListener('hashchange',()=>{if(/#join=/.test(location.hash))location.reload()});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ render();refresh(true);setInterval(clock,500);
+ (function poll(){const t=state?.tiebreak,wait=preview?60000:t?.status==='open'?1200:t&&t.status!=='done'||state?.phase==='vote'?2500:state?.phase==='results'?10000:4000;setTimeout(async()=>{if(!document.hidden&&!busy)await refresh();poll()},wait+Math.random()*400)})();
 })();
-
-
-
-
-

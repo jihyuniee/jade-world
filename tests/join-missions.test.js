@@ -86,3 +86,27 @@ test('a photo can be replaced prior to voting, without duplicate points',async()
  assert.equal((await status(a)).teams.find(x=>x.number===1).score,100);
  assert.equal((await call('image',{...who(a),number:1,original:true})).data.jpeg,newJpeg);
 });
+
+test('sticky notes: own notes only, limits, apart from comments, survive a new four-cut, cleared by reset',async()=>{
+ const {teams}=await H.event(),[a,b]=[teams[1][0],teams[2][0]],add=(p,topic,text)=>call('note-add',{...who(p),topic,text});
+ await call('mission',{...who(a),mission:'fourcut',jpeg:JPEG,consent:true,shared:true});
+ await call('fourcut-comment',{...who(b),number:1,body:'\u0001common\u0001위장 댓글'});
+ const twice=await Promise.all([add(a,'common',' 다들 고양이파 '),add(a,'common','다들 고양이파')]);assert.deepEqual(twice.map(r=>r.status),[200,200]);
+ assert.equal((await add(b,'year','한라산\u0001가기')).status,200);
+ let s=await status(a);
+ assert.deepEqual(s.board.map(x=>[x.topic,x.text,x.number,x.name,x.mine]),[['common','다들 고양이파',1,a.name,true],['year','한라산 가기',2,b.name,false]]);
+ const comments=s.teams.find(t=>t.number===1).comments;assert.equal(comments.length,1);assert.ok(!comments[0].body.includes('\u0001'));
+ assert.equal((await add(a,'other','x')).status,400);assert.equal((await add(a,'common','가'.repeat(61))).status,400);assert.equal((await add(a,'common','  ')).status,400);
+ assert.equal((await call('note-add',{id:a.id,token:'0'.repeat(64),topic:'common',text:'x'})).status,403);
+ assert.equal((await call('fourcut-comment-delete',{...who(b),commentId:s.board[0].id})).status,403);
+ const g=s.teams.find(t=>t.number===1);
+ assert.equal((await call('mission',{...who(a),mission:'fourcut',jpeg:JPEG,consent:true,shared:true,replace:true,revision:g.revision})).status,200);
+ s=await status(a);assert.equal(s.board.length,2,'notes stay when the four-cut is replaced');assert.equal(s.teams.find(t=>t.number===1).comments.length,0);
+ await call('mission-reset',{number:1,mission:'fourcut'},{admin:true});assert.equal((await status(a)).board.length,2);
+ for(let i=0;i<9;i++)assert.equal((await add(a,'word','메모'+i)).status,200);
+ assert.equal((await add(a,'word','열한 번째')).status,409);
+ assert.equal((await call('fourcut-comment-delete',{...who(a),commentId:s.board[0].id})).status,200);
+ const field=(await call('audit',{},{admin:true})).data.audit.find(x=>x.mode==='field');assert.equal(field.notes,10);assert.equal(field.comments,0);
+ assert.equal((await status(a)).teams.find(t=>t.number===1).score,0,'notes never score');
+ await call('reset',{confirm:'초기화'},{admin:true});assert.equal((await status(null,{admin:true})).board.length,0);
+});

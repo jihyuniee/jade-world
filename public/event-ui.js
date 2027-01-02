@@ -11,7 +11,7 @@
  if(/^[A-F0-9]{48}$/i.test(invite))store(INVITE,invite.toUpperCase());   // the link stays in the address bar, so "open in Safari/Chrome" keeps working
  let code=store(INVITE)||store(CODE),admin=manage?store(ADMIN,undefined,true):'',cred=readCred();
  let state=null,seen='',dirty=false,busy=false,loading=false,offset=0,linkError='',offline=false;
- let tab='home',mission='',album='fourcut',route='',gps='',search='',photo=null,replacePhoto=false,replaceRevision=null,draft=null,draftFrom='',auditData=null,lastPhase='';
+ let tab='home',mission='',album='fourcut',route='',gps='',search='',photo=null,replacePhoto=false,replaceRevision=null,draft=null,draftFrom='',auditData=null,lastPhase='',wall=false;
  const fake=preview?JadePreview():null;
  function readCred(){try{return JSON.parse(store(PERSON,undefined,practice))||null}catch{return null}}
  function setCred(v){cred=v;store(PERSON,v?JSON.stringify(v):null,practice)}
@@ -32,7 +32,7 @@
  }
 
  // ---------- small UI kit ----------
- const ICON={home:'<path d="M12 21V9M12 13c-5 0-7-3-7-8 5 0 7 3 7 8ZM12 10c0-4 2-6 6-6 0 4-2 6-6 6Z"/>',team:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.9M17.5 14.5A6 6 0 0 1 21 20"/>',gallery:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 3.5 3.5L16 13l4.5 4.5"/>',rank:'<path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 5H4.5c0 3 1.2 5 3.8 5M16 5h3.5c0 3-1.2 5-3.8 5M12 13v4M8.5 20h7M10 17h4"/>',walk:'<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.400 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/>',photo:'<path d="M4 8h3.500l1.500-3h6l1.500 3H20a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 20 19H4a1.500 1.500 0 0 1-1.500-1.500v-8A1.500 1.500 0 0 1 4 8Z"/><circle cx="12" cy="13" r="3.500"/>',fourcut:'<rect x="7" y="2.500" width="10" height="19" rx="1.500"/><path d="M9.500 5.500h5v2.500h-5zM9.500 10h5v2.500h-5zM9.500 14.500h5V17h-5z"/>',talk:'<path d="M20.500 11.500a7.500 7.500 0 0 1-11 6.600L4 20l1.700-4.700A7.500 7.500 0 1 1 20.500 11.500Z"/><path d="M9 10h7M9 13.500h4.500"/>',check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',next:'<path d="m9 5.500 6.500 6.500L9 18.500"/>',back:'<path d="M15 5.500 8.500 12l6.500 6.500"/>',heart:'<path d="M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20Z"/>',lock:'<rect x="5.500" y="10.500" width="13" height="9.500" rx="2"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',clock:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
+ const ICON={board:'<path d="M4 4h16v10.500L14.500 20H4V4Z"/><path d="M20 14.500h-5.500V20M8 9h8M8 12.500h4"/>',home:'<path d="M12 21V9M12 13c-5 0-7-3-7-8 5 0 7 3 7 8ZM12 10c0-4 2-6 6-6 0 4-2 6-6 6Z"/>',team:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.9M17.5 14.5A6 6 0 0 1 21 20"/>',gallery:'<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 3.5 3.5L16 13l4.5 4.5"/>',rank:'<path d="M8 4h8v5a4 4 0 0 1-8 0V4ZM8 5H4.5c0 3 1.2 5 3.8 5M16 5h3.5c0 3-1.2 5-3.8 5M12 13v4M8.5 20h7M10 17h4"/>',walk:'<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.400 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/>',photo:'<path d="M4 8h3.500l1.500-3h6l1.500 3H20a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 20 19H4a1.500 1.500 0 0 1-1.500-1.500v-8A1.500 1.500 0 0 1 4 8Z"/><circle cx="12" cy="13" r="3.500"/>',fourcut:'<rect x="7" y="2.500" width="10" height="19" rx="1.500"/><path d="M9.500 5.500h5v2.500h-5zM9.500 10h5v2.500h-5zM9.500 14.500h5V17h-5z"/>',talk:'<path d="M20.500 11.500a7.500 7.500 0 0 1-11 6.600L4 20l1.700-4.700A7.500 7.500 0 1 1 20.500 11.500Z"/><path d="M9 10h7M9 13.500h4.500"/>',check:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',next:'<path d="m9 5.500 6.500 6.500L9 18.500"/>',back:'<path d="M15 5.500 8.500 12l6.500 6.500"/>',heart:'<path d="M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20Z"/>',lock:'<rect x="5.500" y="10.500" width="13" height="9.500" rx="2"/><path d="M8.500 10.500V8a3.500 3.500 0 0 1 7 0v2.500"/>',clock:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'};
  const icon=n=>'<svg class="i" viewBox="0 0 24 24" aria-hidden="true">'+ICON[n]+'</svg>';
  function toast(text,bad=false){if(!text)return;let t=$('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');t.popover='manual'}const host=$$('dialog[open]').at(-1)||document.body;host.append(t);t.textContent=text;t.classList.toggle('bad',bad);t.showPopover?.();clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.remove(),bad?5500:3200)}
  function ask(title,text,ok='확인',no='취소'){
@@ -68,7 +68,8 @@
  const loadImages=el=>$$('[data-load]:not([src])',el).forEach(x=>watcher?watcher.observe(x):fill(x));
 
  // ---------- entrance ----------
- const cover=(extra='')=>'<section class="cover"><img src="./garden.webp" alt="눈 내린 유럽풍 정원과 온실 일러스트"><div class="cover-text"><p class="kicker">Hanyoung Winter Retreat 2027</p><h1>제이드가든의<br>겨울 산책</h1><p>한영외고 선생님들이 함께하는<br>네 가지 팀 미션</p>'+extra+'</div></section>';
+ const marker='<svg class="marker" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true"><path d="M8 34C60 22 96 40 150 28S250 22 292 30M18 44c70-8 140 4 262-10"/></svg>';
+ const cover=(extra='')=>'<section class="cover"><div class="cover-in"><p class="where">2027 겨울, 제이드가든</p><h1>한영외고<br><span>'+marker+'교직원 연수~!</span></h1><div class="cover-notes" aria-hidden="true"><i class="n2">정원<br>산책</i><i class="n4">상황극<br>한 컷</i><i class="n1">인생네컷</i><i class="n3">우리<br>공통점</i></div>'+extra+'</div></section>';
  function openInBrowser(){
   if(!JadeSave.inApp||preview)return '';
   return '<section class="card browser-tip"><b>카메라와 사진 저장을 위해</b><p>'+(JadeSave.iOS?'Safari':'Chrome')+'에서 여는 것을 권합니다. 이름을 고르기 전에 눌러 주세요.</p>'+(JadeSave.kakao||!JadeSave.iOS?'<button class="btn gold full" data-act="external">'+(JadeSave.iOS?'Safari':'Chrome')+'에서 열기</button>':'<p>화면의 ··· 또는 공유 버튼에서 ‘Safari로 열기’를 선택하세요.</p>')+'</section>';
@@ -87,21 +88,21 @@
  }
 
  // ---------- participant ----------
- const nav=()=>'<nav class="tabs" aria-label="메뉴">'+[['home','미션'],['team','우리 조'],['gallery','갤러리'],['rank','순위']].map(([id,t])=>'<button type="button" data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+icon(id)+'<span>'+t+'</span></button>').join('')+'</nav>';
+ const nav=()=>'<nav class="tabs" aria-label="메뉴">'+[['home','미션'],['team','우리 조'],['board','보드'],['gallery','갤러리'],['rank','순위']].map(([id,t])=>'<button type="button" data-tab="'+id+'" '+(tab===id?'aria-current="page"':'')+'>'+icon(id)+'<span>'+t+'</span></button>').join('')+'</nav>';
  const PHASE={lobby:'팀 편성 중',drawn:'시작 전',play:'미션 중',reveal:'투표 중',vote:'투표 중',results:'최종 결과'};
- function topbar(t){return '<header class="top"><div><small>'+(preview?'체험 모드':practice?'연습 모드':'제이드가든의 겨울 산책')+'</small><b>'+(t?t.number+'조':'')+' <span>'+esc(state.me.name)+'</span></b></div><div class="status-chip">'+PHASE[state.phase]+'</div></header>'}
+ function topbar(t){return '<header class="top"><div><small>'+(preview?'체험 모드':practice?'연습 모드':'한영외고 교직원 연수')+'</small><b>'+(t?t.number+'조':'')+' <span>'+esc(state.me.name)+'</span></b></div><div class="status-chip">'+PHASE[state.phase]+'</div></header>'}
  const progress=t=>'<div class="progress"><div class="progress-top"><div><small>우리 조 진행률</small><b>'+t.done.length+'<i>/4</i></b></div><div class="right"><small>점수</small><b>'+t.score+'<i>점</i></b></div></div><div class="steps" role="progressbar" aria-label="완료한 미션" aria-valuemin="0" aria-valuemax="4" aria-valuenow="'+t.done.length+'">'+Object.keys(MISSIONS).map((_,i)=>'<span class="'+(i<t.done.length?'on':'')+'"></span>').join('')+'</div></div>';
  const captainOf=t=>t.members?.find(x=>x.captain);
- const nextBox=(title,text,button='')=>'<section class="next"><small>지금 할 일</small><h2>'+title+'</h2><p>'+text+'</p>'+button+'</section>';
+ const nextBox=(title,text,button='')=>'<section class="next"><h2>'+title+'</h2><p>'+text+'</p>'+button+'</section>';
  function startBox(t){return nextBox('우리 조를 만나 주세요','팀을 확인하면 자유롭게 미션을 시작할 수 있습니다.','<button class="btn light full" data-tab="team">우리 조 보기</button>')}
- function missionCard(id,t){const q=MISSIONS[id],done=t.done.includes(id);return '<button type="button" class="mission m-'+id+(done?' done':'')+'" data-mission="'+id+'"><span class="art">'+(id==='fourcut'?'<canvas data-frame="0"></canvas><canvas data-frame="1"></canvas>':id==='talk'?icon('talk'):'')+'</span><span class="mission-text"><small>'+q.meta+'</small><b>'+q.title+'</b><span>'+q.text+'</span></span><span class="points">'+(done?icon('check')+'완료':'100점')+'</span></button>'}
+ function missionCard(id,t){const q=MISSIONS[id],done=t.done.includes(id);return '<button type="button" class="mission m-'+id+(done?' done':'')+'" data-mission="'+id+'"><span class="art">'+(id==='fourcut'?'<canvas data-frame="0"></canvas><canvas data-frame="1"></canvas>':icon(id))+'</span><span class="mission-text"><small>'+q.meta+'</small><b>'+q.title+'</b><span>'+q.text+'</span></span><span class="points">'+(done?icon('check')+'완료':'100점')+'</span></button>'}
  function home(t){
   const notice=state.announcement?'<section class="notice"><b>안내</b> '+esc(state.announcement)+'</section>':'';
   if(state.phase==='drawn')return notice+startBox(t)+'<section class="card"><h2>오늘의 네 가지 미션</h2><ol class="agenda">'+Object.entries(MISSIONS).map(([id,q])=>'<li>'+icon(id)+'<div><b>'+q.title+'</b><span>'+q.meta+'</span></div><em>100점</em></li>').join('')+'</ol><p class="muted">미션이 끝나면 마음에 드는 사진에 한 표씩 투표합니다.</p></section>';
   if(state.phase==='play'){
    if(mission)return missionPage(t);
    const ids=Object.keys(MISSIONS),todo=ids.filter(id=>!t.done.includes(id)),done=ids.filter(id=>t.done.includes(id));
-   return progress(t)+notice+(todo.length?'<section><div class="title-row"><h2>남은 미션</h2><span>순서는 자유롭게</span></div><p class="muted lead">정원에서 자유롭게 산책하세요. 각 미션은 대표 1명이 완료하면 조 전체에 반영됩니다.</p>'+todo.map(id=>missionCard(id,t)).join('')+'</section>':nextBox('네 가지 미션을 모두 마쳤어요','사진을 더 찍거나 교체해도 좋아요. 모든 참여 조의 미션이 끝나면 팀장이 사진 투표를 열어요.','<button class="btn light full" data-tab="gallery">사진 구경하기</button>'))+(done.length?'<section><h2>완료한 미션</h2>'+done.map(id=>missionCard(id,t)).join('')+'</section>':'')+leadTools();
+   return progress(t)+notice+(todo.length?'<section><div class="title-row"><h2>남은 미션</h2><span>순서는 자유롭게</span></div><p class="muted lead">한 분이 완료하면 조 전체에 반영돼요.</p>'+todo.map(id=>missionCard(id,t)).join('')+'</section>':nextBox('네 가지 미션을 모두 마쳤어요','사진을 더 찍거나 교체해도 좋아요. 모든 참여 조의 미션이 끝나면 팀장이 사진 투표를 열어요.','<button class="btn light full" data-tab="gallery">사진 구경하기</button>'))+(done.length?'<section><h2>완료한 미션</h2>'+done.map(id=>missionCard(id,t)).join('')+'</section>':'')+leadTools();
   }
   if(state.phase==='vote'||state.phase==='reveal'){
    const voted=state.me.votedFor;
@@ -119,8 +120,8 @@
  function missionPage(t){
   const done=t.done.includes(mission),q=MISSIONS[mission],head='<div class="page-head"><small class="ko">'+q.meta+'</small><h1>'+q.title+'</h1></div>';
   const complete='<div class="complete">'+icon('check')+'<div><b>완료했습니다</b><span>우리 조에 100점이 반영되었습니다.</span></div></div>';
-  if(mission==='walk')return back+head+'<div class="scene"></div>'+(done?complete:'<section class="card"><h2>우리 조가 발견한 작은 유럽</h2><ol class="how"><li>정원을 걸으며 마음에 드는 장소 하나를 찾아보세요. 건물, 정원, 창밖 풍경 모두 좋아요.</li><li>왜 이곳을 골랐는지 조원들과 이야기하고, 원하면 기념사진을 남겨 보세요.</li><li>함께 탐색했다면 대표 한 분이 아래 버튼을 누르세요.</li></ol><p class="muted">GPS, 사진 제출, 정해진 경로는 필요 없습니다. 추우면 카페 창밖 풍경으로도 참여할 수 있어요.</p><button class="btn full" data-finish="walk">정원 탐색 완료 · 100점</button></section>');
-  if(mission==='talk')return back+head+(done?complete:'<section class="card"><ol class="how"><li>좋아하는 여행지, 음식, 취미를 하나씩 이야기해 보세요.</li><li><b>모두의 공통점</b> 하나와 <b>두 명 이상의 공통점</b> 하나를 찾아보세요.</li><li>가장 뜻밖인 공통점을 뽑아 보세요.</li></ol><button class="btn full" data-finish="talk">공통점을 찾았어요 · 100점</button></section>');
+  if(mission==='walk')return back+head+(done?complete:'<section class="card"><h2>우리 조가 발견한 작은 유럽</h2><ol class="how"><li>정원을 걸으며 마음에 드는 장소 하나를 찾아보세요. 건물, 정원, 창밖 풍경 모두 좋아요.</li><li>왜 이곳을 골랐는지 조원들과 이야기하고, 원하면 기념사진을 남겨 보세요.</li><li>함께 탐색했다면 대표 한 분이 아래 버튼을 누르세요.</li></ol><p class="muted">사진은 내지 않아도 돼요. 추우면 카페 창밖 풍경도 좋아요.</p><button class="btn full" data-finish="walk">정원 탐색 완료 · 100점</button></section>');
+  if(mission==='talk')return back+head+(done?complete+'<button class="btn line full" data-tab="board">보드에 붙이러 가기</button>':'<section class="card"><ol class="how"><li>좋아하는 여행지, 음식, 취미를 하나씩 이야기해 보세요.</li><li><b>모두의 공통점</b> 하나와 <b>두 명 이상의 공통점</b> 하나를 찾아보세요.</li><li>가장 뜻밖인 공통점은 포스트잇에 적어 보드에 붙여 주세요.</li></ol><button class="btn line full" data-note="common">포스트잇 쓰기</button><button class="btn full" data-finish="talk">공통점을 찾았어요 · 100점</button></section>');
   if(mission==='fourcut')return back+head+(done?complete+'<div class="single">'+tile({kind:'fourcut',n:t.number,v:t.revision},t)+'</div><button class="btn line full" data-act="booth">다시 촬영하고 네컷 바꾸기</button>':'<div class="frame-show"><canvas data-frame="0"></canvas><canvas data-frame="1"></canvas></div><section class="card"><ol class="how concepts">'+JadeFourcut.CONCEPTS.map(c=>'<li><b>'+c[0]+'</b><span>'+c[1]+'</span></li>').join('')+'</ol><button class="btn gold full" data-act="booth">사진관 열기</button></section>');
   return back+head+(done&&!replacePhoto?complete+photoStatus(t):photoForm(t));
  }
@@ -130,11 +131,11 @@
   return (running?'<section class="card making"><div class="spinner"></div><div><b>AI가 장면을 만들고 있어요</b><p>1~3분쯤 걸립니다. 다른 미션을 먼저 하셔도 됩니다.</p></div></section>':t.generation==='failed'?'<section class="notice">AI 사진을 만들지 못해 원본 사진을 사용합니다.</section>':'')+'<div class="single">'+tile(it,t)+'</div>'+(state.apiReady&&t.shared&&t.aiConsent&&!running&&state.phase==='play'?'<div class="pair">'+(t.attempts<2?'<button class="btn line" data-act="ai-again">AI로 '+(t.kind==='ai'?'다시 ':'')+'만들기</button>':'')+(t.kind==='ai'?'<button class="btn line" data-act="original">원본으로 바꾸기</button>':'')+'</div>':'')+(!running?'<button class="btn line full" data-act="photo-redo">사진 다시 찍기 / 교체</button>':'');
  }
  function photoForm(t){
-  return '<section class="theme"><small>우리 조의 장면</small><h2>'+esc(t.theme[0])+'</h2><p>'+esc(t.theme[1])+'</p></section><section class="card"><div class="photo-box '+(photo?'has':'')+'">'+(photo?'<img src="'+photo+'" alt="선택한 단체사진">':'<img class="pose" src="./poses.webp" alt="단체사진 포즈 예시 네 가지"><span>포즈 예시</span>')+'</div><div class="pair"><label class="btn '+(photo?'line':'')+'">사진 찍기<input type="file" accept="image/*" capture="environment" data-photo></label><label class="btn line">앨범에서 선택<input type="file" accept="image/*" data-photo></label></div>'+
-   (photo?'<div class="consent"><label class="tick"><input type="checkbox" data-c="consent"><span>조원 모두 사진 저장과 우리 조 열람에 동의합니다. <small>필수</small></span></label><label class="tick"><input type="checkbox" data-c="shared"><span>전체 갤러리 공개·저장과 투표 참여에 동의합니다. <small>선택</small></span></label><label class="tick"><input type="checkbox" data-c="ai" '+(state.apiReady?'':'disabled')+'><span>OpenAI로 사진을 보내 AI 장면으로 편집하는 데 동의합니다. <small>'+(state.apiReady?'선택 · 공개 동의 필요':'AI 키 미설정 또는 체험 모드 · 원본 사용')+'</small></span></label></div><button class="btn gold full" data-act="photo-submit">'+(replacePhoto?'교체 사진 제출 · 점수 유지':'사진 제출 · 100점')+'</button>':'<p class="muted">얼굴이 모두 보이도록 가로로 찍으면 좋아요.</p>'+(preview?'<button class="btn line full" data-act="photo-sample">체험용 사진 사용</button>':'')+''+(replacePhoto?'':'<button class="link" data-act="photo-skip">사진 없이 참여하기</button>')+'')+'</section>';
+  return '<section class="theme"><small>우리 조의 장면</small><h2>'+esc(t.theme[0])+'</h2><p>'+esc(t.theme[1])+'</p></section><section class="card"><div class="photo-box '+(photo?'has':'')+'">'+(photo?'<img src="'+photo+'" alt="선택한 단체사진">':'<div class="photo-empty">'+icon('photo')+'<span>다 같이 나오게 가로로 한 장</span></div>')+'</div><div class="pair"><label class="btn '+(photo?'line':'')+'">사진 찍기<input type="file" accept="image/*" capture="environment" data-photo></label><label class="btn line">앨범에서 선택<input type="file" accept="image/*" data-photo></label></div>'+
+   (photo?'<div class="consent"><label class="tick"><input type="checkbox" data-c="consent"><span>조원 모두 사진 저장과 우리 조 열람에 동의합니다. <small>필수</small></span></label><label class="tick"><input type="checkbox" data-c="shared"><span>전체 갤러리 공개·저장과 투표 참여에 동의합니다. <small>선택</small></span></label><label class="tick"><input type="checkbox" data-c="ai" '+(state.apiReady?'':'disabled')+'><span>OpenAI로 사진을 보내 AI 장면으로 편집하는 데 동의합니다. <small>'+(state.apiReady?'선택 · 공개 동의 필요':'AI 키 미설정 또는 체험 모드 · 원본 사용')+'</small></span></label></div><button class="btn gold full" data-act="photo-submit">'+(replacePhoto?'교체 사진 제출 · 점수 유지':'사진 제출 · 100점')+'</button>':''+(preview?'<button class="btn line full" data-act="photo-sample">체험용 사진 사용</button>':'')+''+(replacePhoto?'':'<button class="link" data-act="photo-skip">사진 없이 참여하기</button>')+'')+'</section>';
  }
  function team(t){
-  return '<section class="team-hero"><small>Team '+String(t.number).padStart(2,'0')+'</small><h1>'+t.number+'조</h1><p>'+t.count+'명이 함께합니다</p></section>'+(state.phase==='play'?progress(t):'')+'<section class="card"><ul class="people">'+[...t.members].sort((a,b)=>b.captain-a.captain).map(x=>'<li class="'+(x.captain?'captain':'')+'"><span class="avatar">'+esc(x.name.slice(-2))+'</span><div><b>'+esc(x.name)+(x.name===state.me.name?' <i>나</i>':'')+'</b><span>'+(x.captain?'팀장':'팀원')+' · '+(x.connected?'입장함':'입장 전')+'</span></div>'+(x.connected&&x.name!==state.me.name&&!preview?'<button class="link" data-release="'+esc(x.name)+'">다시 접속 허용</button>':'')+'</li>').join('')+'</ul></section>'+
+  return '<section class="team-hero t'+t.number+'"><h1>'+t.number+'조</h1><p>'+t.count+'명이 함께합니다</p></section>'+(state.phase==='play'?progress(t):'')+'<section class="card"><ul class="people">'+[...t.members].sort((a,b)=>b.captain-a.captain).map(x=>'<li class="'+(x.captain?'captain':'')+'"><span class="avatar t'+t.number+'">'+esc(x.name.slice(-2))+'</span><div><b>'+esc(x.name)+(x.name===state.me.name?' <i>나</i>':'')+'</b><span>'+(x.captain?'팀장':'팀원')+' · '+(x.connected?'입장함':'입장 전')+'</span></div>'+(x.connected&&x.name!==state.me.name&&!preview?'<button class="link" data-release="'+esc(x.name)+'">다시 접속 허용</button>':'')+'</li>').join('')+'</ul></section>'+
    (state.phase==='drawn'?'<section class="card"><h2>다른 조</h2><div class="other-teams">'+byNumber().filter(x=>x.number!==t.number).map(x=>'<div><b>'+x.number+'조</b><span>'+x.members.map(m=>esc(m.name)).join(', ')+'</span></div>').join('')+'</div></section>':'')+
    (state.phase==='play'?'<button class="btn gold full" data-tab="home">우리 조 미션 열기</button>':'')+'<details class="card" data-keep="garden"><summary>제이드가든 안내</summary><p>숲속에 24개의 테마 정원이 이어집니다. 전체 산책로는 편도 40~60분이니, 오늘은 입구 가까운 정원만 둘러보셔도 충분합니다.</p><p>추울 때는 카페에서 쉬어 가세요. 운영 여부는 현장에서 확인해 주세요.</p></details>'+(preview?'':'<button class="link center-link" data-act="not-me">'+esc(state.me.name)+' 선생님이 아니신가요?</button>');
  }
@@ -150,7 +151,7 @@
  function tile(it,t){return '<button type="button" class="tile '+it.kind+'" data-open="'+it.kind+':'+t.number+'">'+img(it,titleOf(it,t))+'<span class="tile-cap"><b>'+t.number+'조</b>'+(it.kind==='fourcut'&&t.publicFourcut?'<span class="'+(t.liked?'liked':'')+'">'+icon('heart')+t.likes+' <i>댓글 '+t.comments.length+'</i></span>':'')+(isPublic(it,t)?'':'<span>'+icon('lock')+'우리 조만</span>')+'</span></button>'}
  function gallery(){
   const list=items(album),voting=state.phase==='vote'&&album==='photo',voted=state.me.votedFor;
-  return '<div class="page-head"><small>Winter Album</small><h1>사진 갤러리</h1></div><div class="switch" role="tablist"><button type="button" role="tab" data-album-tab="fourcut" aria-selected="'+(album==='fourcut')+'">인생네컷</button><button type="button" role="tab" data-album-tab="photo" aria-selected="'+(album==='photo')+'">상황극 사진</button></div>'+
+  return '<div class="page-head"><h1>사진 갤러리</h1></div><div class="switch" role="tablist"><button type="button" role="tab" data-album-tab="fourcut" aria-selected="'+(album==='fourcut')+'">인생네컷</button><button type="button" role="tab" data-album-tab="photo" aria-selected="'+(album==='photo')+'">상황극 사진</button></div>'+
    (voting?'<section class="vote-bar"><b>'+(voted?voted+'조에 투표했습니다':'한 장을 골라 투표해 주세요')+'</b><span>'+(voted?state.voteCount+'명 참여':'우리 조 사진은 고를 수 없어요')+'</span></section>':'')+
    (list.length?'<div class="album '+album+'">'+list.map(({t,it})=>'<article>'+tile(it,t)+(it.kind!=='fourcut'?'<div class="scene-cap"><b>'+esc(t.theme[0])+'</b><span>'+(t.kind==='ai'?'AI 편집 사진':'원본 사진')+(state.phase==='results'&&t.votes!=null?' · '+t.votes+'표':'')+'</span></div>':'')+(voting&&t.publicPhoto&&t.number!==state.me.number?'<button class="btn full '+(voted===t.number?'':'gold')+'" data-vote="'+t.number+'" '+(voted?'disabled':'')+'>'+(voted===t.number?'내가 고른 사진':t.number+'조에 투표')+'</button>':'')+'</article>').join('')+'</div>':
     '<section class="empty">'+icon('gallery')+'<h2>아직 사진이 없어요</h2><p>'+(album==='photo'&&state.phase==='play'?'상황극 사진은 미션이 모두 끝나면<br>함께 공개됩니다.':'공개에 동의한 사진이<br>이곳에 모입니다.')+'</p></section>')+(album==='fourcut'&&list.length?'<p class="muted center">좋아요와 댓글은 순위에 영향을 주지 않습니다.</p>':'');
@@ -185,6 +186,22 @@
   d.addEventListener('close',()=>{d.remove();viewer=null});viewer={draw};d.showModal();draw();
  }
 
+ // ---------- sticky-note board ----------
+ const TOPICS={common:['우리 조 공통점','알고 보니 이런 게 닮았더라고요'],year:['2027년, 이건 꼭!','올해 하고 싶은 일, 해내고 싶은 일'],word:['동료에게 한마디','고마웠던 일, 응원하고 싶은 마음']};
+ const note=(x,i)=>'<li class="note t'+x.number+' r'+(i%5)+(x.text.length>28?' long':'')+'"><p>'+esc(x.text)+'</p><footer><span>'+x.number+'조 '+esc(x.name)+'</span>'+(x.mine?'<button type="button" data-peel="'+esc(x.id)+'" aria-label="내 포스트잇 떼기">떼기</button>':'')+'</footer></li>';
+ function board(big=false){
+  const all=state.board||[];
+  return '<div class="page-head"><h1>포스트잇 보드</h1>'+(big?'':'<p class="muted">생각나는 대로 적어 붙여 주세요. 조마다 색이 달라요.</p>')+'</div><div class="board">'+Object.entries(TOPICS).map(([id,[title,hint]])=>{const list=all.filter(x=>x.topic===id);return '<section class="panel"><header><div><h2>'+title+'</h2><p>'+hint+'</p></div>'+(big?'':'<button type="button" class="stick" data-note="'+id+'">+ 붙이기</button>')+'</header>'+(list.length?'<ul class="notes">'+list.map(note).join('')+'</ul>':big?'':'<button type="button" class="ghost" data-note="'+id+'">첫 장을 붙여 보세요</button>')+'</section>'}).join('')+'</div>';
+ }
+ function writeNote(topic){
+  const d=document.createElement('dialog'),n=state.me.number;d.className='sheet writer';
+  d.innerHTML='<form><h2>'+TOPICS[topic][0]+'</h2><div class="note t'+n+'"><textarea name="text" maxlength="60" rows="4" required placeholder="'+TOPICS[topic][1]+'" aria-label="포스트잇 내용"></textarea><footer><span>'+n+'조 '+esc(state.me.name)+'</span><output>0/60</output></footer></div><p>참가자 모두와 현장 화면에 이름과 함께 보여요.</p><button class="btn gold full">붙이기</button><button type="button" class="btn line full" value="close">취소</button></form>';
+  const f=$('form',d),box=f.elements.text;
+  box.oninput=()=>{$('output',d).textContent=box.value.length+'/60'};$('[value=close]',d).onclick=()=>d.close();
+  f.onsubmit=async e=>{e.preventDefault();const text=box.value.trim();if(!text||busy)return;if(await act('note-add',{topic,text})){d.close();tab='board';mission='';render();toast('붙였습니다!')}};
+  d.onclose=()=>d.remove();document.body.append(d);d.showModal();box.focus();
+ }
+
  // ---------- ranking ----------
  const pendingTie=()=>state.tiebreak&&state.tiebreak.status!=='done';
  function tie(big=false){
@@ -199,17 +216,18 @@
   if(pendingTie())return tie(big);
   const at=n=>state.teams.filter(t=>t.rank===n),name=l=>l.map(t=>t.number+'조').join(' · '),first=at(1),second=at(2),rounds=state.tiebreak?.rounds||[];
   if(!first.length)return '';
-  return '<section class="podium"><small>Congratulations</small><div class="first"><span>1위</span><b>'+name(first)+'</b><em>'+first[0].score+'점 · '+first[0].votes+'표</em></div>'+(second.length?'<div class="second"><span>2위</span><b>'+name(second)+'</b><em>'+second[0].score+'점 · '+second[0].votes+'표</em></div>':'')+(rounds.length?'<p>'+(rounds.at(-1).draw?'세 번의 결승에도 비겨 추첨으로 정했습니다.':'A/B 결승으로 순위를 정했습니다.')+'</p>':'')+'</section>';
+  return '<section class="podium"><small>축하합니다!</small><div class="first t'+first[0].number+'"><span>1위</span><b>'+name(first)+'</b><em>'+first[0].score+'점 · '+first[0].votes+'표</em></div>'+(second.length?'<div class="second t'+second[0].number+'"><span>2위</span><b>'+name(second)+'</b><em>'+second[0].score+'점 · '+second[0].votes+'표</em></div>':'')+(rounds.length?'<p>'+(rounds.at(-1).draw?'세 번의 결승에도 비겨 추첨으로 정했습니다.':'A/B 결승으로 순위를 정했습니다.')+'</p>':'')+'</section>';
  }
  function ranking(big=false){
   const final=state.phase==='results'&&!pendingTie(),results=state.phase==='results';
-  return '<div class="page-head"><small>Ranking</small><h1>'+(final?'최종 순위':'현재 순위')+'</h1></div>'+(results?finale(big):'')+'<section class="ranks">'+state.teams.map(t=>'<div class="rank '+(t.number===state.me?.number?'mine':'')+(t.rank<=2&&t.score?' winner':'')+'"><span class="pos">'+(t.score||results?t.rank:'–')+'</span><div><b>'+t.number+'조'+(t.number===state.me?.number?' <i>우리 조</i>':'')+'</b><div class="steps">'+[0,1,2,3].map(i=>'<span class="'+(i<t.done.length?'on':'')+'"></span>').join('')+'</div></div><div class="score"><b>'+t.score+'</b><span>'+(t.votes!=null?t.votes+'표':t.done.length+'/4 완료')+'</span></div></div>').join('')+'</section><p class="muted center">미션 점수 → 사진 투표 수 → A/B 결승 순으로 정합니다.</p>';
+  return '<div class="page-head"><h1>'+(final?'최종 순위':'현재 순위')+'</h1></div>'+(results?finale(big):'')+'<section class="ranks">'+state.teams.map(t=>'<div class="rank '+(t.number===state.me?.number?'mine':'')+(t.rank<=2&&t.score?' winner':'')+'"><span class="pos t'+t.number+'">'+(t.score||results?t.rank:'–')+'</span><div><b>'+t.number+'조'+(t.number===state.me?.number?' <i>우리 조</i>':'')+'</b><div class="steps">'+[0,1,2,3].map(i=>'<span class="'+(i<t.done.length?'on':'')+'"></span>').join('')+'</div></div><div class="score"><b>'+t.score+'</b><span>'+(t.votes!=null?t.votes+'표':t.done.length+'/4 완료')+'</span></div></div>').join('')+'</section><p class="muted center">미션 점수 → 사진 투표 수 → A/B 결승 순으로 정합니다.</p>';
  }
 
  // ---------- big screen ----------
  function screen(){
-  const pics=state.teams.filter(t=>t.publicPhoto);
-  return '<main class="wide"><div class="page-head"><small>Hanyoung Winter Retreat 2027</small><h1>제이드가든의 겨울 산책</h1></div>'+(state.phase==='lobby'||state.phase==='drawn'?'<section class="next"><h2>'+state.count+'명이 입장했습니다</h2><p>참가 링크에서 본인 이름을 선택해 주세요.</p></section>':'<div class="screen-cols"><div>'+ranking(true)+'</div>')+(pics.length?'<div class="album photo">'+byNumber().filter(t=>t.publicPhoto).map(t=>'<article><div class="tile">'+img({kind:'photo',n:t.number,v:t.kind},titleOf({},t))+'</div><div class="scene-cap"><b>'+t.number+'조 · '+esc(t.theme[0])+'</b></div></article>').join('')+'</div>':'')+(state.phase==='lobby'||state.phase==='drawn'?'':'</div>')+'<button class="link" data-act="fullscreen">전체 화면</button></main>';
+  const pics=state.teams.filter(t=>t.publicPhoto),foot='<p class="center"><button class="link" data-act="wall">'+(wall?'순위와 사진 보기':'포스트잇 보드 보기')+'</button> <button class="link" data-act="fullscreen">전체 화면</button></p>';
+  if(wall)return '<main class="wide">'+board(true)+foot+'</main>';
+  return '<main class="wide"><div class="page-head"><h1>한영외고 교직원 연수~!</h1></div>'+(state.phase==='lobby'||state.phase==='drawn'?'<section class="next"><h2>'+state.count+'명이 입장했습니다</h2><p>참가 링크에서 본인 이름을 선택해 주세요.</p></section>':'<div class="screen-cols"><div>'+ranking(true)+'</div>')+(pics.length?'<div class="album photo">'+byNumber().filter(t=>t.publicPhoto).map(t=>'<article><div class="tile">'+img({kind:'photo',n:t.number,v:t.kind},titleOf({},t))+'</div><div class="scene-cap"><b>'+t.number+'조 · '+esc(t.theme[0])+'</b></div></article>').join('')+'</div>':'')+(state.phase==='lobby'||state.phase==='drawn'?'':'</div>')+foot+'</main>';
  }
 
  // ---------- operator tools (same page, opened with ?manage and a password the server checks) ----------
@@ -221,17 +239,18 @@
   if(!draft||draftFrom!==from){draft=roster.map(({connected,...r})=>({...r}));draftFrom=from}
   const online=new Set(roster.filter(r=>r.connected).map(r=>r.name)),edit=['lobby','drawn','play'].includes(ph),teams=Math.max(6,...draft.map(x=>x.number||0));
   const box=(id,title,html)=>'<details class="card" data-keep="'+id+'"><summary>'+title+'</summary>'+html+'</details>';
-  return '<main><div class="page-head"><small class="ko">'+(practice?'연습 데이터':'현장 데이터')+'</small><h1>운영 도구</h1></div><section class="next"><small>현재 단계</small><h2>'+PHASE[ph]+(state.deadline?' · <span data-clock>--:--</span>':'')+'</h2><p>'+state.count+(state.expectedCount?' / '+state.expectedCount:'')+'명 입장 · '+state.teams.filter(t=>t.done.length===4).length+' / '+state.teams.length+'조 미션 완료 · '+state.voteCount+'표</p></section><section class="card"><h2>진행</h2><p class="muted">평소에는 자동으로 넘어갑니다. 필요할 때만 사용하세요.</p>'+
+  return '<main><div class="page-head"><small class="ko">'+(practice?'연습 데이터':'현장 데이터')+'</small><h1>운영 도구</h1></div><section class="next"><small>현재 단계</small><h2>'+PHASE[ph]+'</h2><p>'+state.count+(state.expectedCount?' / '+state.expectedCount:'')+'명 입장 · '+state.teams.filter(t=>t.done.length===4).length+' / '+state.teams.length+'조 미션 완료 · '+state.voteCount+'표</p></section><section class="card"><h2>진행</h2><p class="muted">평소에는 자동으로 넘어갑니다. 필요할 때만 사용하세요.</p>'+
    (ph==='lobby'&&!roster.length?b('draw','팀 나누기',''):'')+(ph==='drawn'?b('start','미션 열기',''):'')+(ph==='play'?b('finish','미션 마치고 투표 열기',''):'')+(ph==='vote'?b('close-vote','투표 마치고 결과 보기',''):'')+(waitingTie?b('tie-start','A/B 결승 시작',''):'')+(['play','vote','results'].includes(ph)?b('back','이전 단계로 돌아가기'):'')+'</section>'+
    (roster.length?box('people','참가자와 팀 편성 ('+roster.filter(r=>r.included).length+'명)','<p class="muted">'+(edit?'조와 팀장을 바꾼 뒤 저장하세요.':'투표가 시작되어 편성을 바꿀 수 없습니다.')+'</p><div class="plan">'+[...draft].sort((a,c)=>(a.number||99)-(c.number||99)||c.captain-a.captain).map(x=>'<div><b>'+esc(x.name)+'</b><select data-plan="'+esc(x.name)+'" aria-label="'+esc(x.name)+' 조" '+(edit?'':'disabled')+'><option value="">불참</option>'+Array.from({length:teams},(_,i)=>'<option value="'+(i+1)+'" '+(x.included&&x.number===i+1?'selected':'')+'>'+(i+1)+'조</option>').join('')+'</select><label><input type="radio" name="cap'+x.number+'" data-captain="'+esc(x.name)+'" '+(x.captain?'checked':'')+' '+(edit&&x.included?'':'disabled')+'>팀장</label>'+(online.has(x.name)?'<button class="link" data-op="person-release" data-name="'+esc(x.name)+'">접속 해제</button>':'<span class="muted">입장 전</span>')+'</div>').join('')+'</div>'+(edit?b('plan-save','편성 저장','')+(ph!=='play'?b('plan-auto','무작위로 다시 편성'):'')+'<form data-form="roster"><label for="extra">당일 참가자 추가</label><input id="extra" maxlength="30" required><button class="btn line full">명단에 추가</button></form>':'')):'')+
    box('photos','사진과 미션 관리','<p class="muted">미션을 초기화하면 그 미션의 점수와 사진이 삭제되고 조가 다시 할 수 있습니다.</p>'+byNumber().map(t=>'<div class="op-team"><h3>'+t.number+'조 · '+t.score+'점</h3>'+(t.hasPhoto||t.hasFourcut?'<div class="op-photos">'+(t.hasPhoto?tile(resultItem(t),t):'')+(t.hasFourcut?tile({kind:'fourcut',n:t.number},t):'')+'</div>':'')+'<div class="chips">'+(t.hasResult&&t.shared?'<button data-op="photo-hide" data-n="'+t.number+'" data-kind="photo" data-hidden="'+(t.approved?1:'')+'">상황극 '+(t.approved?'숨기기':'다시 공개')+'</button>':'')+(t.publicFourcut?'<button data-op="photo-hide" data-n="'+t.number+'" data-kind="fourcut" data-hidden="1">네컷 숨기기</button>':'')+t.done.map(m=>'<button data-op="mission-reset" data-n="'+t.number+'" data-m="'+m+'">'+MISSIONS[m].title+' 초기화</button>').join('')+'</div>'+(t.comments||[]).map(c=>'<div class="op-comment"><span><b>'+esc(c.name)+'</b> '+esc(c.body)+'</span><button class="link" data-op="comment-delete" data-id="'+esc(c.id)+'">삭제</button></div>').join('')+'</div>').join(''))+
+   box('board','포스트잇 관리 ('+(state.board||[]).length+'장)',(state.board||[]).map(x=>'<div class="op-comment"><span><b>'+x.number+'조 '+esc(x.name)+'</b> '+esc(x.text)+'</span><button class="link" data-op="comment-delete" data-id="'+esc(x.id)+'">떼기</button></div>').join('')||'<p class="muted">아직 붙은 포스트잇이 없습니다.</p>')+
    box('notice','안내 문구','<form data-form="announce"><label for="msg">모든 참가자의 미션 화면에 표시됩니다</label><textarea id="msg" maxlength="180" rows="2">'+esc(state.announcement)+'</textarea><button class="btn full">저장</button></form>')+
    (practice?'':box('link','참가 링크','<p class="muted">새 링크를 만들면 이전에 공유한 링크는 더 이상 쓸 수 없습니다.</p>'+b('invite-new','새 참가 링크 만들기')+'<div id="invite-out"></div>'))+
-   box('data','데이터 점검과 초기화',b('audit','남아 있는 데이터 확인')+(auditData?auditTable():'')+'<hr><p class="warn">초기화하면 '+(practice?'연습':'현장')+' 참가 기록, 점수, 사진, 투표, 좋아요, 댓글이 삭제되며 되돌릴 수 없습니다. 참가 예정 명단과 팀 편성, 참가 링크는 유지됩니다.</p>'+b('reset',(practice?'연습':'현장')+' 기록 초기화','danger'))+
+   box('data','데이터 점검과 초기화',b('audit','남아 있는 데이터 확인')+(auditData?auditTable():'')+'<hr><p class="warn">초기화하면 '+(practice?'연습':'현장')+' 참가 기록, 점수, 사진, 투표, 좋아요, 댓글, 포스트잇이 삭제되며 되돌릴 수 없습니다. 참가 예정 명단과 팀 편성, 참가 링크는 유지됩니다.</p>'+b('reset',(practice?'연습':'현장')+' 기록 초기화','danger'))+
    '<p class="center"><a class="link" href="?manage'+(practice?'':'&mode=demo')+'">'+(practice?'현장':'연습')+' 데이터로 전환</a> · <a class="link" href="./'+(practice?'?mode=demo':'')+'">참가자 화면</a> · <button class="link" data-op="logout">잠그기</button></p></main>';
  }
  function auditTable(){
-  const names={field:'현장',practice:'연습',demo:'이전 연습'},rows=[['roster','예정 명단'],['included','참여 예정'],['people','입장 기록'],['missions','완료 미션'],['photos','상황극 사진'],['fourcuts','인생네컷'],['votes','투표'],['likes','좋아요'],['comments','댓글']];
+  const names={field:'현장',practice:'연습',demo:'이전 연습'},rows=[['roster','예정 명단'],['included','참여 예정'],['people','입장 기록'],['missions','완료 미션'],['photos','상황극 사진'],['fourcuts','인생네컷'],['votes','투표'],['likes','좋아요'],['comments','댓글'],['notes','포스트잇']];
   return '<table><thead><tr><th></th>'+auditData.audit.map(a=>'<th>'+names[a.mode]+'</th>').join('')+'</tr></thead><tbody><tr><td>단계</td>'+auditData.audit.map(a=>'<td>'+PHASE[a.phase]+'</td>').join('')+'</tr>'+rows.map(([k,n])=>'<tr><td>'+n+'</td>'+auditData.audit.map(a=>'<td>'+a[k]+'</td>').join('')+'</tr>').join('')+'</tbody></table>'+(auditData.fieldPeople.length?'<p class="muted">현장 입장 기록: '+auditData.fieldPeople.map(p=>esc(p.name)+' ('+new Date(p.created_at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+')').join(', ')+'</p>':'');
  }
  function readPlan(){for(const s of $$('[data-plan]')){const x=draft.find(r=>r.name===s.dataset.plan);x.included=!!s.value;x.number=s.value?+s.value:null}
@@ -243,7 +262,7 @@
   'plan-auto':()=>['무작위로 다시 편성할까요?','지금 편성은 사라집니다.'],'plan-save':()=>{readPlan();return [null,null,{plan:draft}]},
   'photo-hide':b=>[null,null,{number:+b.dataset.n,kind:b.dataset.kind,hidden:!!b.dataset.hidden}],
   'mission-reset':b=>[b.dataset.n+'조 '+MISSIONS[b.dataset.m].title+' 미션을 초기화할까요?','100점과 제출한 사진이 삭제됩니다. 되돌릴 수 없습니다.',{number:+b.dataset.n,mission:b.dataset.m}],
-  'comment-delete':b=>['댓글을 삭제할까요?','',{commentId:b.dataset.id}],'invite-new':()=>['새 참가 링크를 만들까요?','이전에 공유한 링크는 바로 쓸 수 없게 됩니다.'],draw:()=>[],extend:()=>[],'tie-start':()=>[],audit:()=>[]
+  'comment-delete':b=>['이 글을 삭제할까요?','',{commentId:b.dataset.id}],'invite-new':()=>['새 참가 링크를 만들까요?','이전에 공유한 링크는 바로 쓸 수 없게 됩니다.'],draw:()=>[],extend:()=>[],'tie-start':()=>[],audit:()=>[]
  };
  async function operate(b){
   const a=b.dataset.op;
@@ -263,7 +282,7 @@
   if(!state.me)return entrance();
   const t=mine();
   if(!t)return topbar()+'<main><section class="card center"><h2>환영합니다</h2><p><b>'+esc(state.me.name)+'</b> 선생님</p><p>팀이 정해지면 이 화면이 바로 바뀝니다.<br>지금 '+state.count+'명이 입장했습니다.</p>'+(practice&&state.phase==='lobby'?'<button class="btn full" data-act="draw" '+(state.count<2?'disabled':'')+'>연습 팀 나누기</button>'+(state.count<2?'<p class="muted">두 명 이상 입장해야 합니다. 다른 휴대폰에서도 들어와 주세요.</p>':''):'')+'</section></main>';
-  return topbar(t)+'<main>'+(tab==='team'?team(t):tab==='gallery'?gallery():tab==='rank'?ranking():home(t))+(practice?'<button class="link center-link" data-act="practice-reset">연습 기록 초기화</button>':preview?'<a class="link center-link" href="./?mode=preview">체험 처음부터 다시 하기</a>':'')+'</main>'+nav();
+  return topbar(t)+'<main>'+(tab==='team'?team(t):tab==='gallery'?gallery():tab==='rank'?ranking():tab==='board'?board():home(t))+(practice?'<button class="link center-link" data-act="practice-reset">연습 기록 초기화</button>':preview?'<a class="link center-link" href="./?mode=preview">체험 처음부터 다시 하기</a>':'')+'</main>'+nav();
  }
  function phaseMoved(){
   const p=state.phase==='reveal'?'vote':state.phase;
@@ -281,8 +300,6 @@
   viewer?.draw();
  }
  function clock(){
-  const mmss=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
-  if(state?.deadline){const s=Math.max(0,Math.ceil((Date.parse(state.deadline)-now())/1000));$$('[data-clock]').forEach(e=>{e.textContent=s?mmss(s):'마감 중';e.parentElement.classList.toggle('soon',s<300)})}
   const t=state?.tiebreak;if(t?.status==='open')$$('[data-tie]').forEach(e=>{const s=Math.max(0,Math.ceil((Date.parse(t.question?t.deadline:t.opensAt)-now())/1000));e.textContent=s;if(t.question&&!s)$$('[data-answer]').forEach(b=>b.disabled=true);if(!t.question&&!s)refresh()});
  }
  const typing=()=>root.contains(document.activeElement)&&document.activeElement.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea,select');
@@ -343,6 +360,7 @@
   async original(){if(await ask('원본 사진으로 바꿀까요?','만들어진 AI 사진은 사라집니다.','원본 사용'))act('photo-original',{},'원본 사진으로 바꿨습니다.')},
   async 'not-me'(){if(await ask('이름을 다시 선택할까요?','지금 이름의 접속이 해제되고, 이름 선택 화면으로 돌아갑니다.','다시 선택')){if(await act('release')){setCred(null);await refresh(true);scrollTo(0,0)}}},
   async 'practice-reset'(){if(await ask('연습 기록을 모두 지울까요?','연습에 참여한 모든 휴대폰이 처음으로 돌아갑니다. 현장 기록에는 영향이 없습니다.','초기화')){if(await act('reset',{confirm:'초기화'},'연습을 처음부터 시작합니다.')){setCred(null);images.clear();tab='home';refresh(true)}}},
+  wall(){wall=!wall;render();scrollTo(0,0)},
   fullscreen(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()}
  };
  root.addEventListener('click',async e=>{
@@ -350,6 +368,8 @@
   if(s.act)return ACTS[s.act]();if(s.op)return operate(b);
   if(s.tab){tab=s.tab;mission='';replacePhoto=false;photo=null;render();return scrollTo(0,0)}
   if(s.mission){mission=s.mission;replacePhoto=false;photo=null;render();return scrollTo(0,0)}
+  if(s.note)return writeNote(s.note);
+  if(s.peel){if(await ask('포스트잇을 뗄까요?','','떼기'))act('fourcut-comment-delete',{commentId:s.peel},'떼었습니다.');return}
   if(s.albumTab){album=s.albumTab;return render()}
   
   if(s.open){const [k,n]=s.open.split(':');return openViewer(k,+n)}

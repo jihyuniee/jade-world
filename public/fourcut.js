@@ -99,7 +99,7 @@ window.JadeFourcut=(()=>{
   if(document.querySelector('.booth'))return;
   const d=document.createElement('dialog');d.className='booth';d.setAttribute('aria-label','인생네컷 사진관');
   d.innerHTML=`
-  <header class="booth-head"><div><small>PHOTO STUDIO</small><b>${Number(team)}조 인생네컷</b></div><button type="button" class="icon-btn" data-do="close" aria-label="사진관 닫기">✕</button></header>
+  <header class="booth-head"><div><small>사진관</small><b>${Number(team)}조 인생네컷</b></div><button type="button" class="icon-btn" data-do="close" aria-label="사진관 닫기">✕</button></header>
   <ol class="booth-steps" aria-hidden="true"><li>프레임</li><li>촬영·선택</li><li>완성</li></ol>
   <section data-step="0"><h2>프레임을 골라 주세요</h2><div class="frame-picks"></div><button type="button" class="btn full" data-do="to-shoot">이 프레임으로 촬영하기</button></section>
   <section data-step="1">

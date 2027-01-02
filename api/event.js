@@ -14,6 +14,11 @@ const TIE_COUNTDOWN_MS=5000,TIE_ANSWER_MS=25000;
 const PHOTO_MAX=1200000,FOURCUT_MAX=2400000;
 // A released seat keeps its row (votes, comments) but nobody can authenticate with it until the name is picked again.
 const RELEASED='0'.repeat(64);
+// Sticky notes live in the comment table, marked by a control character that user input can never contain:
+// chr(1)+topic+chr(1)+text. This needs no change to the production database.
+const TOPICS=['common','year','word'],NOTE_MAX=60,NOTES_EACH=10;
+const IS_NOTE='left(body,1)=chr(1)',IS_COMMENT='left(body,1)<>chr(1)';
+const plain=s=>typeof s==='string'?s.replace(/[\u0000-\u001f\u007f]/g,' ').trim():'';
 
 // ---------- helpers ----------
 const sha=s=>createHash('sha256').update(String(s)).digest('hex');
@@ -182,7 +187,8 @@ async function snapshot(c,d,b,m,admin){
  const {s}=d,me=admin?null:await getPerson(c,b,m,false);
  const member=admin||me?.number!=null,results=s.phase==='results',shownPhotos=['reveal','vote','results'].includes(s.phase);
  const likes=member?(await c.query('SELECT number,count(*)::int AS count,COALESCE(bool_or(person_id=$2::uuid),false) AS liked FROM jw_fourcut_like WHERE mode=$1 GROUP BY number',[m,me?.id||null])).rows:[];
- const comments=member?(await c.query('SELECT c.id,c.number,c.body,p.name,c.person_id FROM jw_fourcut_comment c JOIN jw_person p ON p.id=c.person_id JOIN jw_group g ON g.mode=c.mode AND g.number=c.number WHERE c.mode=$1 AND (g.fourcut_shared OR $2::boolean) ORDER BY c.created_at DESC LIMIT 600',[m,admin])).rows:[];
+ const comments=member?(await c.query('SELECT c.id,c.number,c.body,p.name,c.person_id FROM jw_fourcut_comment c JOIN jw_person p ON p.id=c.person_id JOIN jw_group g ON g.mode=c.mode AND g.number=c.number WHERE c.mode=$1 AND left(c.body,1)<>chr(1) AND (g.fourcut_shared OR $2::boolean) ORDER BY c.created_at DESC LIMIT 600',[m,admin])).rows:[];
+ const notes=(await c.query('SELECT c.id,c.number,c.body,p.name,c.person_id FROM jw_fourcut_comment c JOIN jw_person p ON p.id=c.person_id WHERE c.mode=$1 AND left(c.body,1)=chr(1) ORDER BY c.created_at,c.id LIMIT 600',[m])).rows;
  const teams=d.groups.map(g=>{
   const own=me?.number===g.number,mine=admin||own,like=likes.find(l=>l.number===g.number);
   const t={number:g.number,revision:g.revision,theme:themes[g.theme%themes.length].slice(0,2),done:g.done,score:g.done.length*100,count:g.members.length,
@@ -197,7 +203,8 @@ async function snapshot(c,d,b,m,admin){
  const tie=safeTie(s.tiebreak,tiePlayers(d,s.tiebreak),me);
  const lead=m==='field'?isLead(d,me):me?.number!=null;
  const voters=d.joined.filter(p=>p.number!=null&&d.groups.some(g=>votable(g)&&g.number!==p.number));
- const out={ok:true,mode:m,phase:s.phase,deadline:null,announcement:s.announcement,count:d.joined.length,expectedCount:d.expected.length,
+ const out={ok:true,mode:m,phase:s.phase,deadline:null,announcement:s.announcement,
+  board:notes.map(x=>{const [,topic,text]=x.body.split('\u0001');return {id:x.id,topic,text,name:x.name,number:x.number,mine:x.person_id===me?.id}}),count:d.joined.length,expectedCount:d.expected.length,
   teams:rank(teams,admin||results,results?s.tiebreak?.rounds||[]:[]),voteCount:d.people.filter(p=>p.voted_for!=null).length,voterCount:voters.length,
   me:me?{name:me.name,number:me.number,votedFor:me.voted_for,lead}:null,tiebreak:tie,
   canTieStart:!!tie&&['waiting','between'].includes(tie.status)&&!!me&&tie.eligible&&lead,
@@ -268,7 +275,7 @@ const participant={
    if(b.mission==='fourcut'){
     if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
     if(replace){r=await c.query('UPDATE jw_group SET fourcut_photo=$3,fourcut_shared=$4 WHERE mode=$1 AND number=$2',[m,n,jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
-     for(const t of ['like','comment'])await c.query(`DELETE FROM jw_fourcut_${t} WHERE mode=$1 AND number=$2`,[m,n]);
+     for(const t of ['like','comment'])await c.query(`DELETE FROM jw_fourcut_${t} WHERE mode=$1 AND number=$2${t==='comment'?' AND '+IS_COMMENT:''}`,[m,n]);
     }else r=await c.query('UPDATE jw_group SET done=array_append(done,$3::text),fourcut_photo=$4,fourcut_shared=$5 '+guard,[m,n,'fourcut',jpeg(b.jpeg,FOURCUT_MAX),b.shared===true]);
    }else if(b.mission==='photo'&&b.skip!==true){
     if(b.consent!==true)throw error(400,'사진 저장 동의가 필요합니다.');
@@ -347,16 +354,28 @@ const participant={
   else await pool.query('DELETE FROM jw_fourcut_like WHERE mode=$1 AND number=$2 AND person_id=$3',[m,n,p.id]);
  },
  async 'fourcut-comment'(b,m){
-  const {n,p}=await reactable(b,m),body=typeof b.body==='string'?b.body.trim():'';
+  const {n,p}=await reactable(b,m),body=plain(b.body);
   if(!body||body.length>200)throw error(400,'댓글은 1~200자로 작성해 주세요.');
-  const count=(await pool.query('SELECT count(*)::int AS count FROM jw_fourcut_comment WHERE mode=$1 AND person_id=$2',[m,p.id])).rows[0].count;
+  const count=(await pool.query('SELECT count(*)::int AS count FROM jw_fourcut_comment WHERE mode=$1 AND person_id=$2 AND '+IS_COMMENT,[m,p.id])).rows[0].count;
   if(count>=40)throw error(409,'댓글은 한 분이 40개까지 남길 수 있습니다.');
   await pool.query('INSERT INTO jw_fourcut_comment(id,mode,number,person_id,body) VALUES($1,$2,$3,$4,$5)',[randomUUID(),m,n,p.id,body]);
  },
- async 'fourcut-comment-delete'(b,m){
+ async 'note-add'(b,m){
+  await tx(async c=>{
+   await getState(c,m,true);const p=await getPerson(c,b,m),text=plain(b.text);
+   if(!p.number)throw error(403,'조 배정 후 붙일 수 있습니다.');
+   if(!TOPICS.includes(b.topic))throw error(400,'주제를 확인해 주세요.');
+   if(!text||text.length>NOTE_MAX)throw error(400,'포스트잇은 1~'+NOTE_MAX+'자로 적어 주세요.');
+   const mine=(await c.query('SELECT body FROM jw_fourcut_comment WHERE mode=$1 AND person_id=$2 AND '+IS_NOTE,[m,p.id])).rows,body='\u0001'+b.topic+'\u0001'+text;
+   if(mine.some(x=>x.body===body))return;   // double tap, or a retry after a lost answer
+   if(mine.length>=NOTES_EACH)throw error(409,'한 분이 '+NOTES_EACH+'장까지 붙일 수 있습니다. 먼저 붙인 것을 떼어 주세요.');
+   await c.query('INSERT INTO jw_fourcut_comment(id,mode,number,person_id,body) VALUES($1,$2,$3,$4,$5)',[randomUUID(),m,p.number,p.id,body]);
+  });
+ },
+ async 'fourcut-comment-delete'(b,m){   // also removes one's own sticky note
   const p=await getPerson(pool,b,m);if(!isUuid(b.commentId))throw error(400,'댓글을 확인해 주세요.');
   const r=await pool.query('DELETE FROM jw_fourcut_comment WHERE mode=$1 AND id=$2 AND person_id=$3',[m,b.commentId,p.id]);
-  if(!r.rowCount)throw error(403,'본인이 쓴 댓글만 삭제할 수 있습니다.');
+  if(!r.rowCount)throw error(403,'본인이 쓴 글만 지울 수 있습니다.');
  }
 };
 async function reactable(b,m){
@@ -444,7 +463,7 @@ const operator={
   const n=groupNum(b.number);if(!MISSIONS.includes(b.mission))throw error(400,'미션을 확인해 주세요.');
   const extra=b.mission==='photo'?",photo=NULL,result=NULL,result_kind=NULL,generation='none',shared=false,approved=false,ai_consent=false,download_allowed=false":b.mission==='fourcut'?',fourcut_photo=NULL,fourcut_shared=false':'';
   await c.query(`UPDATE jw_group SET done=array_remove(done,$3::text)${extra} WHERE mode=$1 AND number=$2`,[m,n,b.mission]);
-  if(b.mission==='fourcut')for(const t of ['like','comment'])await c.query(`DELETE FROM jw_fourcut_${t} WHERE mode=$1 AND number=$2`,[m,n]);
+  if(b.mission==='fourcut')for(const t of ['like','comment'])await c.query(`DELETE FROM jw_fourcut_${t} WHERE mode=$1 AND number=$2${t==='comment'?' AND '+IS_COMMENT:''}`,[m,n]);
  },
  async 'comment-delete'(b,m,d,c){if(!isUuid(b.commentId))throw error(400,'댓글을 확인해 주세요.');await c.query('DELETE FROM jw_fourcut_comment WHERE mode=$1 AND id=$2',[m,b.commentId])},
  async 'invite-new'(b,m,d,c){
@@ -473,7 +492,8 @@ async function audit(){
   (SELECT count(g.photo)::int FROM jw_group g WHERE g.mode=e.mode) AS photos,
   (SELECT count(g.fourcut_photo)::int FROM jw_group g WHERE g.mode=e.mode) AS fourcuts,
   (SELECT count(*)::int FROM jw_fourcut_like l WHERE l.mode=e.mode) AS likes,
-  (SELECT count(*)::int FROM jw_fourcut_comment k WHERE k.mode=e.mode) AS comments
+  (SELECT count(*)::int FROM jw_fourcut_comment k WHERE k.mode=e.mode AND left(k.body,1)<>chr(1)) AS comments,
+  (SELECT count(*)::int FROM jw_fourcut_comment k WHERE k.mode=e.mode AND left(k.body,1)=chr(1)) AS notes
   FROM jw_event e ORDER BY e.mode`,[RELEASED])).rows;
  const people=(await pool.query("SELECT name,number,created_at FROM jw_person WHERE mode='field' AND token_hash<>$1 ORDER BY created_at",[RELEASED])).rows;
  return {audit:rows,fieldPeople:people};

@@ -547,7 +547,7 @@ module.exports=async(req,res)=>{
     await getState(c,'field',true);
     const counts=(await c.query("SELECT (SELECT count(*)::int FROM jw_expected_roster WHERE mode='field') AS roster,(SELECT count(*)::int FROM jw_person WHERE mode='field') AS people,(SELECT count(*)::int FROM jw_group WHERE mode='field' AND (cardinality(done)>0 OR photo IS NOT NULL OR fourcut_photo IS NOT NULL OR result IS NOT NULL)) AS activity,(SELECT count(*)::int FROM jw_fourcut_like WHERE mode='field') AS likes,(SELECT count(*)::int FROM jw_fourcut_comment WHERE mode='field') AS comments")).rows[0];
     if(counts.roster!==28||counts.people!==1||counts.activity!==0||counts.likes!==0||counts.comments!==0)throw error(409,'현장 상태가 달라져 삭제하지 않았습니다.');
-    const del=await c.query("DELETE FROM jw_person WHERE mode='field' AND name=$1 AND created_at=$2::timestamptz AND number=1 AND voted_for IS NULL RETURNING id",['이지현','2026-12-31T13:32:58.827Z']);
+    const del=await c.query("DELETE FROM jw_person WHERE mode='field' AND name=$1 AND date_trunc('milliseconds',created_at)=$2::timestamptz AND number=1 AND voted_for IS NULL RETURNING id",['이지현','2026-12-31T13:32:58.827Z']);
     if(del.rowCount!==1)throw error(409,'확인된 접속과 일치하지 않아 삭제하지 않았습니다.');
     return {deleted:del.rowCount,roster:counts.roster};
    });

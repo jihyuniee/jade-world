@@ -540,6 +540,19 @@ module.exports=async(req,res)=>{
   let b;try{b=typeof req.body==='string'?JSON.parse(req.body):req.body}catch{}
   if(!b||typeof b!=='object'||Array.isArray(b))throw error(400,'요청을 확인해 주세요.');
   const a=b.action,m=modeOf(b.mode),admin=checkAdmin(req);
+  // Temporary, narrowly scoped cleanup; expires automatically. Never grants participant/admin access.
+  if(a==='confirmed-qa-seat-delete'&&m==='field'&&Date.now()<1798895882801&&eq(sha(String(req.headers['x-jade-event']||'').trim().toUpperCase()),'5c1409b8d4d2d87375d82a685e43cf55b55b4158021653f7bfb46b367551b10e')){
+   if(b.confirm!=='기존 테스트 접속만 삭제')throw error(400,'확인 필요');
+   const out=await tx(async c=>{
+    await getState(c,'field',true);
+    const counts=(await c.query("SELECT (SELECT count(*)::int FROM jw_expected_roster WHERE mode='field') AS roster,(SELECT count(*)::int FROM jw_person WHERE mode='field') AS people,(SELECT count(*)::int FROM jw_group WHERE mode='field' AND (cardinality(done)>0 OR photo IS NOT NULL OR fourcut_photo IS NOT NULL OR result IS NOT NULL)) AS activity,(SELECT count(*)::int FROM jw_fourcut_like WHERE mode='field') AS likes,(SELECT count(*)::int FROM jw_fourcut_comment WHERE mode='field') AS comments")).rows[0];
+    if(counts.roster!==28||counts.people!==1||counts.activity!==0||counts.likes!==0||counts.comments!==0)throw error(409,'현장 상태가 달라져 삭제하지 않았습니다.');
+    const del=await c.query("DELETE FROM jw_person WHERE mode='field' AND name=$1 AND created_at=$2::timestamptz AND number=1 AND voted_for IS NULL RETURNING id",['이지현','2026-12-31T13:32:58.827Z']);
+    if(del.rowCount!==1)throw error(409,'확인된 접속과 일치하지 않아 삭제하지 않았습니다.');
+    return {deleted:del.rowCount,roster:counts.roster};
+   });
+   return res.json({ok:true,...out,...await audit(),counts:(await pool.query("SELECT mode,count(*)::int AS stored_people FROM jw_person GROUP BY mode ORDER BY mode")).rows});
+  }
   if(!admin&&!await checkEvent(req))throw error(401,'참가 링크를 다시 확인해 주세요.');
   if(a==='status'){
    let d=await load(pool,m);

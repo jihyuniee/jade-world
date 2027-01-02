@@ -32,7 +32,7 @@ test('finishing every mission opens the vote; the vote closes when all have vote
  assert.equal((await call('vote',{...who(teams[1][0]),number:1})).status,400);assert.equal((await call('vote',{...who(teams[1][0]),number:6})).status,400);
  assert.equal((await call('close-vote',who(teams[1][0]))).status,409);
  for(const p of people){const own=Object.keys(teams).find(n=>teams[n].includes(p));const r=await call('vote',{...who(p),number:own==='1'?2:1});assert.equal(r.status,200)}
- assert.equal((await call('vote',{...who(people[0]),number:3})).status,409);
+ assert.equal((await call('vote',{...who(people[0]),number:teams[3].includes(people[0])?4:3})).status,409,'one vote each');
  s=await status(people[0]);assert.equal(s.phase,'results');assert.equal(s.tiebreak,null);
  assert.deepEqual(s.teams.slice(0,2).map(t=>[t.number,t.rank]),[[1,1],[2,2]]);assert.equal(s.teams.reduce((n,t)=>n+t.votes,0),28);
 });
